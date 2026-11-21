@@ -450,6 +450,199 @@ async function runSuite() {
     fs.writeFileSync(lightPath, Buffer.from(ssLight.data, 'base64'))
     console.log(`✓ Captura móvil (tema claro) guardada en ${lightPath}`)
 
+    // --------------------------------------------------------------------------
+    // REQUISITO 8: Flujo Completo de Arqueo de Caja, Egresos y Anulación de Ventas
+    // --------------------------------------------------------------------------
+    console.log('\n--- VERIFICACIÓN REQUISITO 8: Arqueo de Caja, Egresos y Anulación Atómica ---')
+    const shiftAndVoidSuite = await client.evaluate(`
+      (async () => {
+        const { apiRequest } = await import('/js/core/api.js');
+
+        // 0. Si hubiera algún turno abierto residual, cerrarlo primero
+        const curShiftInfo = await apiRequest('/api/cash-shifts');
+        if (curShiftInfo.active_shift) {
+          await apiRequest('/api/cash-shifts/' + curShiftInfo.active_shift.id + '/close', {
+            method: 'POST',
+            body: { counted_cash: curShiftInfo.active_shift.expected_cash, closing_notes: 'Cierre previo' }
+          });
+        }
+
+        // 1. Obtener un producto con stock y registrar su existencia inicial
+        const prodsData = await apiRequest('/api/products');
+        const targetProd = prodsData.products.find(p => p.is_active && p.available_stock >= 10);
+        const initialStock = targetProd.available_stock;
+        const unitPrice = targetProd.sale_price;
+
+        // 2. Abrir turno de caja con base inicial = $50.000
+        const openRes = await apiRequest('/api/cash-shifts/open', {
+          method: 'POST',
+          body: { opening_cash: 50000, notes: 'Base de apertura jornada mañana' }
+        });
+        const shiftId = openRes.shift.id;
+
+        // 3. Registrar Venta #1 en Efectivo (2 unidades)
+        const saleCash1 = (await apiRequest('/api/sales', {
+          method: 'POST',
+          body: {
+            client_operation_id: 'e2e-cash-1-' + Date.now(),
+            payment_method: 'efectivo',
+            items: [{ product_id: targetProd.id, quantity: 2 }],
+            amount_received: unitPrice * 2
+          }
+        })).sale;
+
+        // 4. Registrar Venta #2 en Efectivo (1 unidad) — Esta será ANULADA con devolución en efectivo
+        const saleCash2 = (await apiRequest('/api/sales', {
+          method: 'POST',
+          body: {
+            client_operation_id: 'e2e-cash-2-' + Date.now(),
+            payment_method: 'efectivo',
+            items: [{ product_id: targetProd.id, quantity: 1 }],
+            amount_received: unitPrice
+          }
+        })).sale;
+
+        // 5. Registrar Venta #3 por Transferencia Nequi (3 unidades) con evidencia QR
+        const saleNequi = (await apiRequest('/api/sales', {
+          method: 'POST',
+          body: {
+            client_operation_id: 'e2e-nequi-3-' + Date.now(),
+            payment_method: 'nequi',
+            items: [{ product_id: targetProd.id, quantity: 3 }],
+            transfer_verification: {
+              channel: 'Nequi',
+              reference: 'QR-AUTO-778899',
+              verification_mode: 'EVIDENCIA_FOTO_QR',
+              photo_data_url: 'data:image/jpeg;base64,/9j/4AAQSkZJRg=='
+            }
+          }
+        })).sale;
+
+        const stockAfterSales = (await apiRequest('/api/products')).products.find(p => p.id === targetProd.id).available_stock;
+
+        // 6. Registrar Egreso en Efectivo ($12.000 pago proveedor de pan)
+        const expRes = await apiRequest('/api/cash-shifts/expenses', {
+          method: 'POST',
+          body: { amount: 12000, reason: 'Pago proveedor panadería local' }
+        });
+
+        // 7. Prueba de seguridad RBAC: Iniciar sesión independiente como Tendero (laura) e intentar anular Venta #2
+        const tenderoLogin = await fetch('/api/auth/login', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ username: 'laura', password: 'ClaveTendero2026!' })
+        }).then(r => r.json());
+
+        const tenderoVoidAttempt = await fetch('/api/sales/' + saleCash2.id + '/void', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'Authorization': 'Bearer ' + tenderoLogin.token
+          },
+          body: JSON.stringify({ reason: 'Intento no autorizado por tendero' })
+        });
+        const tenderoBlocked403 = tenderoVoidAttempt.status === 403;
+
+        // Restaurar cookie del Dueño para continuar
+        const ownerRelogin = await fetch('/api/auth/login', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ username: 'duenoprueba', password: 'ClaveDueno2026!' })
+        }).then(r => r.json());
+        localStorage.setItem('kairo_session_token', ownerRelogin.token);
+
+        // 8. Anulación por el Dueño de la Venta #2 (1 unidad) con devolución de efectivo
+        const voidOpId = 'void-e2e-' + Date.now();
+        const voidedSale = (await apiRequest('/api/sales/' + saleCash2.id + '/void', {
+          method: 'POST',
+          body: {
+            void_operation_id: voidOpId,
+            reason: 'Error en cantidad solicitada por cliente',
+            refund_issued: true,
+            refund_method: 'efectivo'
+          }
+        })).sale;
+
+        // 9. Reintento idempotente de la misma anulación -> No debe devolver stock dos veces
+        const voidRetry = (await apiRequest('/api/sales/' + saleCash2.id + '/void', {
+          method: 'POST',
+          body: {
+            void_operation_id: voidOpId,
+            reason: 'Error en cantidad solicitada por cliente',
+            refund_issued: true,
+            refund_method: 'efectivo'
+          }
+        })).sale;
+
+        const stockAfterVoid = (await apiRequest('/api/products')).products.find(p => p.id === targetProd.id).available_stock;
+
+        // 10. Cerrar Turno con conteo físico con un faltante de -$1.000 respecto al esperado
+        const shiftBeforeClose = (await apiRequest('/api/cash-shifts')).active_shift;
+        const expectedCash = shiftBeforeClose.expected_cash;
+        const countedCash = expectedCash - 1000;
+
+        const closedShift = (await apiRequest('/api/cash-shifts/' + shiftId + '/close', {
+          method: 'POST',
+          body: { counted_cash: countedCash, closing_notes: 'Arqueo de prueba con -$1.000 de diferencia' }
+        })).shift;
+
+        // 11. Anular Venta #1 después de que el turno ya fue CERRADO (post-cierre)
+        const postClosureVoid = (await apiRequest('/api/sales/' + saleCash1.id + '/void', {
+          method: 'POST',
+          body: {
+            void_operation_id: 'void-post-' + Date.now(),
+            reason: 'Devolución posterior al cierre de turno',
+            refund_issued: true,
+            refund_method: 'efectivo'
+          }
+        })).sale;
+
+        // Verificar que el turno cerrado conserva su expected_cash histórico intacto y registra el ajuste post-cierre
+        const closedShiftCheck = (await apiRequest('/api/cash-shifts/' + shiftId)).shift;
+        const stockAfterPostVoid = (await apiRequest('/api/products')).products.find(p => p.id === targetProd.id).available_stock;
+
+        return {
+          productName: targetProd.name,
+          unitPrice,
+          initialStock,
+          stockAfterSales,
+          stockAfterVoid,
+          stockAfterPostVoid,
+          openingCash: 50000,
+          saleCash1Total: saleCash1.total,
+          saleCash2Total: saleCash2.total,
+          saleNequiTotal: saleNequi.total,
+          expenseAmount: 12000,
+          refundAmount: voidedSale.refund_amount,
+          expectedCash,
+          countedCash,
+          differenceCash: closedShift.difference_cash,
+          differenceStatus: closedShift.difference_status,
+          tenderoBlocked403,
+          idempotentRetryMatched: voidRetry.id === voidedSale.id,
+          closedShiftPreserved: closedShiftCheck.expected_cash === expectedCash,
+          postClosureAdjCount: closedShiftCheck.post_closure_adjustments.length
+        };
+      })()
+    `)
+
+    console.log('Resultado Flujo Completo Arqueo y Anulaciones:', JSON.stringify(shiftAndVoidSuite, null, 2))
+    assert(shiftAndVoidSuite.tenderoBlocked403 === true, 'El Tendero debe recibir 403 al intentar anular una venta')
+    assert(shiftAndVoidSuite.idempotentRetryMatched === true, 'El reintento de anulación debe ser idempotente')
+    assert(
+      shiftAndVoidSuite.stockAfterVoid === shiftAndVoidSuite.stockAfterSales + 1,
+      'La anulación debe devolver exactamente +1 unidad al lote sin duplicar en el reintento'
+    )
+    assert(
+      shiftAndVoidSuite.differenceCash === -1000 && shiftAndVoidSuite.differenceStatus === 'FALTANTE',
+      'El cierre debe calcular exactamente la diferencia de -$1.000 como FALTANTE'
+    )
+    assert(
+      shiftAndVoidSuite.closedShiftPreserved === true && shiftAndVoidSuite.postClosureAdjCount === 1,
+      'La anulación tras el cierre debe conservar intacto el arqueo histórico y registrar el ajuste post-cierre'
+    )
+    console.log('✓ Flujo completo de Turno, Ventas, Transferencias, Egreso, Anulación, Reintento, RBAC y Post-Cierre verificado al 100%.')
+
     console.log('\n======================================================')
     console.log('¡TODAS LAS PRUEBAS DE ACEPTACIÓN PASARON SATISFACTORIAMENTE!')
     console.log('======================================================\n')

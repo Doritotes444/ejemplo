@@ -24,6 +24,12 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
+      - name: Run Python Backend & ACID Concurrency Tests
+        run: python3 -m unittest tests/test_backend_api.py
+
+      - name: Run Frontend Domain & FEFO Logic Tests
+        run: node tests/test_frontend_logic.mjs
+
       - name: Setup Pages
         uses: actions/configure-pages@v5
 

@@ -9,6 +9,7 @@ Implementa:
 - Registro atómico de ventas con validación en servidor, cálculo confiable e idempotencia
 """
 
+import json
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional
 
@@ -976,18 +977,48 @@ def register_sale(conn, current_user: dict, payload: Dict[str, Any]) -> Dict[str
 
     notes = str(payload.get("notes") or "").strip() or None
 
+    # Transfer verification serialization and safe prefix validation
+    tv_payload = payload.get("transfer_verification")
+    tv_json = None
+    if isinstance(tv_payload, dict) and tv_payload:
+        photo_url = str(tv_payload.get("photo_data_url") or "")
+        if photo_url and not (
+            photo_url.startswith("data:image/jpeg;base64,")
+            or photo_url.startswith("data:image/png;base64,")
+            or photo_url.startswith("data:image/webp;base64,")
+            or photo_url.startswith("https://")
+        ):
+            raise DomainError("Formato de imagen de comprobante no permitido por seguridad.")
+        clean_tv = {
+            "channel": str(tv_payload.get("channel") or payment_method).strip(),
+            "reference": str(tv_payload.get("reference") or "").strip(),
+            "verification_mode": str(tv_payload.get("verification_mode") or ("EVIDENCIA_FOTO_QR" if photo_url else "REVISION_MANUAL")).strip(),
+            "photo_data_url": photo_url or None,
+            "timestamp": str(tv_payload.get("timestamp") or now),
+            "timestamp_display": str(tv_payload.get("timestamp_display") or now),
+        }
+        tv_json = json.dumps(clean_tv, ensure_ascii=False)
+
+    # Vincular venta automáticamente al turno de caja abierto de la tienda (si existe)
+    open_shift_row = conn.execute(
+        "SELECT id FROM cash_shifts WHERE store_id = ? AND status = 'ABIERTO' LIMIT 1",
+        (store_id,),
+    ).fetchone()
+    active_shift_id = open_shift_row["id"] if open_shift_row else None
+
     # Insertar cabecera de venta
     conn.execute(
         """
         INSERT INTO sales (
-            id, store_id, folio, client_operation_id, user_id, payment_method_code,
-            subtotal, total, amount_received, change_amount, status, notes, created_at
+            id, store_id, shift_id, folio, client_operation_id, user_id, payment_method_code,
+            subtotal, total, amount_received, change_amount, status, notes, transfer_verification_json, created_at
         )
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'COMPLETADA', ?, ?)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'COMPLETADA', ?, ?, ?)
         """,
         (
             sale_id,
             store_id,
+            active_shift_id,
             folio,
             client_op_id,
             current_user["id"],
@@ -997,6 +1028,7 @@ def register_sale(conn, current_user: dict, payload: Dict[str, Any]) -> Dict[str
             amount_received,
             change_amount,
             notes,
+            tv_json,
             now,
         ),
     )
@@ -1068,6 +1100,9 @@ def register_sale(conn, current_user: dict, payload: Dict[str, Any]) -> Dict[str
                 ),
             )
 
+    if active_shift_id:
+        recalculate_open_shift_totals(conn, store_id, active_shift_id)
+
     return get_sale_by_id(conn, current_user, sale_id)
 
 
@@ -1076,10 +1111,12 @@ def get_sale_by_id(conn, current_user: dict, sale_id: str) -> Dict[str, Any]:
     row = conn.execute(
         """
         SELECT s.*, u.full_name AS seller_name, u.username AS seller_username,
-               pm.name AS payment_method_name
+               pm.name AS payment_method_name,
+               vu.full_name AS voided_by_name, vu.username AS voided_by_username
         FROM sales s
         JOIN users u ON u.id = s.user_id
         JOIN payment_methods pm ON pm.code = s.payment_method_code
+        LEFT JOIN users vu ON vu.id = s.voided_by
         WHERE s.id = ? AND s.store_id = ?
         """,
         (sale_id, store_id),
@@ -1117,9 +1154,17 @@ def get_sale_by_id(conn, current_user: dict, sale_id: str) -> Dict[str, Any]:
             }
         )
 
+    tv_data = None
+    if row["transfer_verification_json"]:
+        try:
+            tv_data = json.loads(row["transfer_verification_json"])
+        except Exception:
+            tv_data = None
+
     return {
         "id": row["id"],
         "store_id": row["store_id"],
+        "shift_id": row["shift_id"],
         "folio": row["folio"],
         "user_id": row["user_id"],
         "seller_name": row["seller_name"],
@@ -1132,6 +1177,16 @@ def get_sale_by_id(conn, current_user: dict, sale_id: str) -> Dict[str, Any]:
         "change_amount": round_money(row["change_amount"]),
         "status": row["status"],
         "notes": row["notes"],
+        "transfer_verification": tv_data,
+        "voided_at": row["voided_at"],
+        "voided_by": row["voided_by"],
+        "voided_by_name": row["voided_by_name"],
+        "voided_by_username": row["voided_by_username"],
+        "void_reason": row["void_reason"],
+        "refund_issued": bool(row["refund_issued"]),
+        "refund_method": row["refund_method"],
+        "refund_amount": round_money(row["refund_amount"] or 0),
+        "refund_shift_id": row["refund_shift_id"],
         "created_at": row["created_at"],
         "items": items_list,
     }
@@ -1150,6 +1205,12 @@ def list_sales(conn, current_user: dict, filters: Dict[str, Any]) -> Dict[str, A
         clauses.append("s.user_id = ?")
         params.append(filters["user_id"])
 
+    if filters.get("shift_id"):
+        clauses.append("s.shift_id = ?")
+        params.append(filters["shift_id"])
+    if filters.get("status"):
+        clauses.append("s.status = ?")
+        params.append(str(filters["status"]).upper())
     if filters.get("date_from"):
         clauses.append("substr(s.created_at, 1, 10) >= ?")
         params.append(str(filters["date_from"])[:10])
@@ -1180,19 +1241,27 @@ def list_sales(conn, current_user: dict, filters: Dict[str, Any]) -> Dict[str, A
 
     sales_list = [get_sale_by_id(conn, current_user, r["id"]) for r in rows]
 
-    totals_by_method = {"efectivo": 0.0, "nequi": 0.0, "daviplata": 0.0}
+    totals_by_method = {"efectivo": 0.0, "nequi": 0.0, "bancolombia": 0.0, "daviplata": 0.0}
     grand_total = 0.0
+    voided_total = 0.0
+    voided_count = 0
     for s in sales_list:
         if s["status"] == "COMPLETADA":
             grand_total = round_money(grand_total + s["total"])
             pm = s["payment_method"]
             totals_by_method[pm] = round_money(totals_by_method.get(pm, 0.0) + s["total"])
+        elif s["status"] == "ANULADA":
+            voided_total = round_money(voided_total + s["total"])
+            voided_count += 1
 
     return {
         "sales": sales_list,
         "summary": {
             "count": len(sales_list),
+            "completed_count": len(sales_list) - voided_count,
+            "voided_count": voided_count,
             "grand_total": grand_total,
+            "voided_total": voided_total,
             "by_payment_method": totals_by_method,
         },
     }
@@ -1495,3 +1564,619 @@ def migrate_local_data_to_store(conn, current_user: dict, payload: Dict[str, Any
         "migrated_lots": migrated_lots,
         "migrated_sales": migrated_sales,
     }
+
+
+# =============================================================================
+# 5. ARQUEO DE CAJA (TURNOS, EGRESOS Y CIERRE) Y ANULACIÓN ATÓMICA DE VENTAS
+# =============================================================================
+
+def recalculate_open_shift_totals(conn, store_id: str, shift_id: str) -> Dict[str, Any]:
+    """
+    Recalcula en vivo los totales del turno:
+    - Cobros netos en efectivo (ventas COMPLETADA o ANULADA que originalmente cobró efectivo)
+    - Ventas por transferencia (nequi, bancolombia, daviplata) de ventas COMPLETADA
+    - Egresos en efectivo registrados en el turno
+    - Devoluciones en efectivo registradas en el turno
+    - Efectivo esperado en el cajón = base_inicial + cobros_netos_efectivo - egresos_efectivo - devoluciones_efectivo
+    Nota contable:
+    - Si una venta en efectivo se anula SIN devolución de efectivo (refund_issued=0), el dinero cobrado permanece en el cajón.
+    - Si se anula CON devolución de efectivo (refund_issued=1, refund_method='efectivo'):
+      * Si la venta pertenecía a este mismo turno abierto, podemos verla reflejada en cash_sales_total (o cobros brutos) menos cash_refunds_total, de modo que el neto en cajón sea 0 y quede trazado tanto el ingreso como la salida por devolución.
+    """
+    shift_row = conn.execute(
+        "SELECT * FROM cash_shifts WHERE id = ? AND store_id = ?",
+        (shift_id, store_id),
+    ).fetchone()
+    if not shift_row:
+        raise DomainError("Turno de caja no encontrado.", 404)
+
+    opening_cash = round_money(shift_row["opening_cash"])
+
+    # 1. Ventas activas (COMPLETADA) del turno por método de pago
+    sales_rows = conn.execute(
+        """
+        SELECT payment_method_code, status, total, refund_issued, refund_method, refund_amount
+        FROM sales
+        WHERE store_id = ? AND shift_id = ?
+        """,
+        (store_id, shift_id),
+    ).fetchall()
+
+    by_method = {
+        "efectivo": 0.0,
+        "nequi": 0.0,
+        "bancolombia": 0.0,
+        "daviplata": 0.0,
+    }
+    gross_cash_collected = 0.0
+    active_cash_sales = 0.0
+    transfer_sales_total = 0.0
+    completed_sales_count = 0
+    voided_sales_count = 0
+
+    for s in sales_rows:
+        pm = s["payment_method_code"]
+        tot = round_money(s["total"])
+        st = s["status"]
+
+        if st == "COMPLETADA":
+            completed_sales_count += 1
+            by_method[pm] = round_money(by_method.get(pm, 0.0) + tot)
+            if pm == "efectivo":
+                active_cash_sales = round_money(active_cash_sales + tot)
+                gross_cash_collected = round_money(gross_cash_collected + tot)
+            else:
+                transfer_sales_total = round_money(transfer_sales_total + tot)
+        elif st == "ANULADA":
+            voided_sales_count += 1
+            # Si fue cobrada originalmente en efectivo, ese efectivo entró al cajón al momento de la venta
+            if pm == "efectivo":
+                gross_cash_collected = round_money(gross_cash_collected + tot)
+
+    # 2. Egresos en efectivo del turno
+    exp_row = conn.execute(
+        "SELECT COALESCE(SUM(amount), 0) AS total_exp FROM cash_expenses WHERE store_id = ? AND shift_id = ?",
+        (store_id, shift_id),
+    ).fetchone()
+    cash_expenses_total = round_money(exp_row["total_exp"] if exp_row else 0.0)
+
+    # 3. Devoluciones en efectivo imputadas a este turno (refund_shift_id = shift_id y refund_method = 'efectivo')
+    ref_row = conn.execute(
+        """
+        SELECT COALESCE(SUM(refund_amount), 0) AS total_ref
+        FROM sales
+        WHERE store_id = ? AND refund_shift_id = ? AND status = 'ANULADA' AND refund_issued = 1 AND refund_method = 'efectivo'
+        """,
+        (store_id, shift_id),
+    ).fetchone()
+    cash_refunds_total = round_money(ref_row["total_ref"] if ref_row else 0.0)
+
+    # Devoluciones por transferencia en este turno (informativas, no afectan efectivo en cajón)
+    transfer_ref_row = conn.execute(
+        """
+        SELECT COALESCE(SUM(refund_amount), 0) AS total_tref
+        FROM sales
+        WHERE store_id = ? AND refund_shift_id = ? AND status = 'ANULADA' AND refund_issued = 1 AND refund_method != 'efectivo'
+        """,
+        (store_id, shift_id),
+    ).fetchone()
+    transfer_refunds_total = round_money(transfer_ref_row["total_tref"] if transfer_ref_row else 0.0)
+
+    # El efectivo esperado en cajón parte de la base inicial + todo el efectivo que entró por ventas del turno
+    # menos los egresos en efectivo y menos las devoluciones en efectivo entregadas desde el cajón.
+    expected_cash = round_money(opening_cash + gross_cash_collected - cash_expenses_total - cash_refunds_total)
+
+    if shift_row["status"] == "ABIERTO":
+        conn.execute(
+            """
+            UPDATE cash_shifts
+            SET cash_sales_total = ?,
+                transfer_sales_total = ?,
+                cash_expenses_total = ?,
+                cash_refunds_total = ?,
+                expected_cash = ?
+            WHERE id = ? AND store_id = ?
+            """,
+            (
+                active_cash_sales,
+                transfer_sales_total,
+                cash_expenses_total,
+                cash_refunds_total,
+                expected_cash,
+                shift_id,
+                store_id,
+            ),
+        )
+
+    return {
+        "opening_cash": opening_cash,
+        "active_cash_sales": active_cash_sales,
+        "gross_cash_collected": gross_cash_collected,
+        "transfer_sales_total": transfer_sales_total,
+        "cash_expenses_total": cash_expenses_total,
+        "cash_refunds_total": cash_refunds_total,
+        "transfer_refunds_total": transfer_refunds_total,
+        "expected_cash": expected_cash,
+        "by_payment_method": by_method,
+        "completed_sales_count": completed_sales_count,
+        "voided_sales_count": voided_sales_count,
+    }
+
+
+def format_shift_detail(conn, store_id: str, shift_id: str) -> Dict[str, Any]:
+    row = conn.execute(
+        """
+        SELECT cs.*,
+               uo.full_name AS opened_by_name, uo.username AS opened_by_username,
+               uc.full_name AS closed_by_name, uc.username AS closed_by_username
+        FROM cash_shifts cs
+        JOIN users uo ON uo.id = cs.opened_by
+        LEFT JOIN users uc ON uc.id = cs.closed_by
+        WHERE cs.id = ? AND cs.store_id = ?
+        """,
+        (shift_id, store_id),
+    ).fetchone()
+    if not row:
+        raise DomainError("Turno no encontrado.", 404)
+
+    metrics = recalculate_open_shift_totals(conn, store_id, shift_id)
+
+    expenses_rows = conn.execute(
+        """
+        SELECT ce.*, u.full_name AS user_name, u.username
+        FROM cash_expenses ce
+        JOIN users u ON u.id = ce.user_id
+        WHERE ce.shift_id = ? AND ce.store_id = ?
+        ORDER BY ce.created_at DESC
+        """,
+        (shift_id, store_id),
+    ).fetchall()
+
+    post_adj_rows = conn.execute(
+        """
+        SELECT pca.*, s.folio AS sale_folio, u.full_name AS user_name
+        FROM post_closure_adjustments pca
+        JOIN sales s ON s.id = pca.sale_id
+        JOIN users u ON u.id = pca.user_id
+        WHERE pca.original_shift_id = ? AND pca.store_id = ?
+        ORDER BY pca.created_at DESC
+        """,
+        (shift_id, store_id),
+    ).fetchall()
+
+    # Si el turno ya está cerrado, respetamos inmutablemente el snapshot de expected_cash, counted_cash y difference_cash del cierre
+    is_closed = row["status"] == "CERRADO"
+    expected_val = round_money(row["expected_cash"]) if is_closed else metrics["expected_cash"]
+    counted_val = round_money(row["counted_cash"]) if row["counted_cash"] is not None else None
+    diff_val = round_money(row["difference_cash"]) if row["difference_cash"] is not None else None
+
+    return {
+        "id": row["id"],
+        "store_id": row["store_id"],
+        "status": row["status"],
+        "opened_by": row["opened_by"],
+        "opened_by_name": row["opened_by_name"],
+        "opened_by_username": row["opened_by_username"],
+        "opened_at": row["opened_at"],
+        "closed_by": row["closed_by"],
+        "closed_by_name": row["closed_by_name"],
+        "closed_by_username": row["closed_by_username"],
+        "closed_at": row["closed_at"],
+        "opening_cash": round_money(row["opening_cash"]),
+        "cash_sales_total": round_money(row["cash_sales_total"]) if is_closed else metrics["active_cash_sales"],
+        "gross_cash_collected": metrics["gross_cash_collected"],
+        "transfer_sales_total": round_money(row["transfer_sales_total"]) if is_closed else metrics["transfer_sales_total"],
+        "cash_expenses_total": round_money(row["cash_expenses_total"]) if is_closed else metrics["cash_expenses_total"],
+        "cash_refunds_total": round_money(row["cash_refunds_total"]) if is_closed else metrics["cash_refunds_total"],
+        "transfer_refunds_total": metrics["transfer_refunds_total"],
+        "expected_cash": expected_val,
+        "counted_cash": counted_val,
+        "difference_cash": diff_val,
+        "difference_status": row["difference_status"],
+        "by_payment_method": metrics["by_payment_method"],
+        "completed_sales_count": metrics["completed_sales_count"],
+        "voided_sales_count": metrics["voided_sales_count"],
+        "notes": row["notes"],
+        "closing_notes": row["closing_notes"],
+        "expenses": [
+            {
+                "id": e["id"],
+                "shift_id": e["shift_id"],
+                "amount": round_money(e["amount"]),
+                "reason": e["reason"],
+                "category": e["category"],
+                "user_id": e["user_id"],
+                "user_name": e["user_name"],
+                "username": e["username"],
+                "created_at": e["created_at"],
+            }
+            for e in expenses_rows
+        ],
+        "post_closure_adjustments": [
+            {
+                "id": p["id"],
+                "sale_id": p["sale_id"],
+                "sale_folio": p["sale_folio"],
+                "refund_amount": round_money(p["refund_amount"]),
+                "refund_method": p["refund_method"],
+                "reason": p["reason"],
+                "user_name": p["user_name"],
+                "created_at": p["created_at"],
+            }
+            for p in post_adj_rows
+        ],
+    }
+
+
+def open_cash_shift(conn, current_user: dict, payload: Dict[str, Any]) -> Dict[str, Any]:
+    """
+    Abre un turno de caja para la tienda actual.
+    Política multi-tendero: Un único cajón físico compartido por establecimiento (1 turno ABIERTO por store_id).
+    """
+    require_role(current_user, {ROLE_DUENO, ROLE_TENDERO})
+    store_id = current_user.get("store_id") or "main_store"
+
+    existing = conn.execute(
+        "SELECT id, opened_by, opened_at FROM cash_shifts WHERE store_id = ? AND status = 'ABIERTO' LIMIT 1",
+        (store_id,),
+    ).fetchone()
+    if existing:
+        raise DomainError(
+            "Ya existe un turno de caja abierto en este negocio. Debes cerrar el turno actual antes de abrir uno nuevo.",
+            409,
+        )
+
+    opening_cash = round_money(payload.get("opening_cash", 0))
+    if opening_cash < 0:
+        raise DomainError("La base inicial en efectivo no puede ser negativa.")
+
+    notes = str(payload.get("notes") or "").strip() or None
+    shift_id = new_id("shf")
+    now = now_iso()
+
+    conn.execute(
+        """
+        INSERT INTO cash_shifts (
+            id, store_id, opened_by, opened_at, opening_cash,
+            cash_sales_total, transfer_sales_total, cash_expenses_total, cash_refunds_total,
+            expected_cash, status, notes
+        )
+        VALUES (?, ?, ?, ?, ?, 0, 0, 0, 0, ?, 'ABIERTO', ?)
+        """,
+        (shift_id, store_id, current_user["id"], now, opening_cash, opening_cash, notes),
+    )
+
+    return format_shift_detail(conn, store_id, shift_id)
+
+
+def get_current_cash_shift(conn, current_user: dict) -> Dict[str, Any]:
+    require_role(current_user, {ROLE_DUENO, ROLE_TENDERO})
+    store_id = current_user.get("store_id") or "main_store"
+
+    open_row = conn.execute(
+        "SELECT id FROM cash_shifts WHERE store_id = ? AND status = 'ABIERTO' LIMIT 1",
+        (store_id,),
+    ).fetchone()
+
+    active_shift = format_shift_detail(conn, store_id, open_row["id"]) if open_row else None
+
+    history_rows = conn.execute(
+        """
+        SELECT id FROM cash_shifts
+        WHERE store_id = ?
+        ORDER BY opened_at DESC
+        LIMIT 25
+        """,
+        (store_id,),
+    ).fetchall()
+
+    history = [format_shift_detail(conn, store_id, r["id"]) for r in history_rows]
+
+    return {
+        "active_shift": active_shift,
+        "history": history,
+    }
+
+
+def register_cash_expense(conn, current_user: dict, payload: Dict[str, Any]) -> Dict[str, Any]:
+    """
+    Registra una salida/egreso menor en efectivo del cajón durante un turno abierto
+    (ej. pago a proveedor de pan/leche, hielo, bolsas, domicilio).
+    """
+    require_role(current_user, {ROLE_DUENO, ROLE_TENDERO})
+    store_id = current_user.get("store_id") or "main_store"
+
+    open_row = conn.execute(
+        "SELECT id, expected_cash FROM cash_shifts WHERE store_id = ? AND status = 'ABIERTO' LIMIT 1",
+        (store_id,),
+    ).fetchone()
+    if not open_row:
+        raise DomainError("No hay un turno de caja abierto para registrar el egreso en efectivo.", 409)
+
+    shift_id = open_row["id"]
+    amount = round_money(payload.get("amount", 0))
+    reason = str(payload.get("reason") or "").strip()
+    category = str(payload.get("category") or "PROVEEDOR_MENOR").strip().upper()
+
+    if amount <= 0:
+        raise DomainError("El monto del egreso debe ser mayor a $0.")
+    if len(reason) < 3:
+        raise DomainError("Debes indicar el motivo del egreso (mínimo 3 caracteres).")
+
+    expense_id = new_id("exp")
+    now = now_iso()
+
+    conn.execute(
+        """
+        INSERT INTO cash_expenses (id, store_id, shift_id, amount, reason, category, user_id, created_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        """,
+        (expense_id, store_id, shift_id, amount, reason, category, current_user["id"], now),
+    )
+
+    updated_shift = format_shift_detail(conn, store_id, shift_id)
+    created_exp = next((e for e in updated_shift["expenses"] if e["id"] == expense_id), None)
+
+    return {
+        "expense": created_exp,
+        "shift": updated_shift,
+    }
+
+
+def close_cash_shift(conn, current_user: dict, shift_id: str, payload: Dict[str, Any]) -> Dict[str, Any]:
+    """
+    Cierra un turno abierto registrando el efectivo físico contado en cajón
+    y determinando sobrante, faltante o arqueo cuadrado.
+    Protegido contra doble cierre.
+    """
+    require_role(current_user, {ROLE_DUENO, ROLE_TENDERO})
+    store_id = current_user.get("store_id") or "main_store"
+
+    shift_row = conn.execute(
+        "SELECT * FROM cash_shifts WHERE id = ? AND store_id = ?",
+        (shift_id, store_id),
+    ).fetchone()
+    if not shift_row:
+        raise DomainError("Turno de caja no encontrado en este negocio.", 404)
+
+    if shift_row["status"] == "CERRADO":
+        raise DomainError("Este turno de caja ya fue cerrado previamente.", 409)
+
+    if "counted_cash" not in payload or payload.get("counted_cash") is None or str(payload.get("counted_cash")).strip() == "":
+        raise DomainError("Debes ingresar el efectivo físico contado en el cajón para cerrar el turno.")
+
+    counted_cash = round_money(payload.get("counted_cash"))
+    if counted_cash < 0:
+        raise DomainError("El efectivo contado no puede ser negativo.")
+
+    closing_notes = str(payload.get("closing_notes") or payload.get("notes") or "").strip() or None
+
+    metrics = recalculate_open_shift_totals(conn, store_id, shift_id)
+    expected_cash = metrics["expected_cash"]
+    difference_cash = round_money(counted_cash - expected_cash)
+
+    if abs(difference_cash) < 0.01:
+        difference_cash = 0.0
+        diff_status = "CUADRADO"
+    elif difference_cash > 0:
+        diff_status = "SOBRANTE"
+    else:
+        diff_status = "FALTANTE"
+
+    now = now_iso()
+
+    conn.execute(
+        """
+        UPDATE cash_shifts
+        SET status = 'CERRADO',
+            closed_by = ?,
+            closed_at = ?,
+            cash_sales_total = ?,
+            transfer_sales_total = ?,
+            cash_expenses_total = ?,
+            cash_refunds_total = ?,
+            expected_cash = ?,
+            counted_cash = ?,
+            difference_cash = ?,
+            difference_status = ?,
+            closing_notes = ?
+        WHERE id = ? AND store_id = ?
+        """,
+        (
+            current_user["id"],
+            now,
+            metrics["active_cash_sales"],
+            metrics["transfer_sales_total"],
+            metrics["cash_expenses_total"],
+            metrics["cash_refunds_total"],
+            expected_cash,
+            counted_cash,
+            difference_cash,
+            diff_status,
+            closing_notes,
+            shift_id,
+            store_id,
+        ),
+    )
+
+    return format_shift_detail(conn, store_id, shift_id)
+
+
+def void_sale(conn, current_user: dict, sale_id: str, payload: Dict[str, Any]) -> Dict[str, Any]:
+    """
+    Anulación atómica y completa de una venta (exclusivo para rol Dueño):
+    1. Verifica permisos de Dueño e idempotencia (si ya está ANULADA con el mismo void_operation_id o en reintento, no devuelve stock dos veces).
+    2. Exige motivo obligatorio (void_reason).
+    3. Reingresa exactamente las cantidades de cada línea a sus lotes originales usando sale_lot_allocations.
+    4. Registra un movimiento compensatorio en Kardex ('ENTRADA_ANULACION') con referencia a la venta.
+       Si el lote devuelto está vencido a la fecha actual, su stock físico regresa al lote pero enrich_lot_status lo mantiene bloqueado para la venta.
+    5. Distingue anulación de venta vs devolución de dinero (refund_issued, refund_method, refund_amount):
+       - Si el turno original de la venta sigue ABIERTO, la devolución en efectivo se descuenta del efectivo esperado del turno actual.
+       - Si el turno original ya está CERRADO, el arqueo histórico cerrado permanece intacto; si hay devolución en efectivo y existe un nuevo turno abierto, se imputa al turno abierto actual y además se deja registro en post_closure_adjustments para trazabilidad auditable.
+    """
+    require_role(current_user, {ROLE_DUENO})
+    store_id = current_user.get("store_id") or "main_store"
+
+    sale_row = conn.execute(
+        "SELECT * FROM sales WHERE id = ? AND store_id = ?",
+        (sale_id, store_id),
+    ).fetchone()
+    if not sale_row:
+        raise DomainError("Venta no encontrada en este negocio.", 404)
+
+    void_op_id = str(payload.get("void_operation_id") or payload.get("client_operation_id") or "").strip() or None
+
+    # Idempotencia ante reintentos: si la venta ya fue anulada
+    if sale_row["status"] == "ANULADA":
+        if void_op_id and sale_row["void_operation_id"] == void_op_id:
+            return get_sale_by_id(conn, current_user, sale_id)
+        raise DomainError(f"La venta {sale_row['folio']} ya fue anulada previamente. No se puede devolver el stock dos veces.", 409)
+
+    reason = str(payload.get("reason") or payload.get("void_reason") or "").strip()
+    if len(reason) < 3:
+        raise DomainError("El motivo de anulación es obligatorio (mínimo 3 caracteres).")
+
+    refund_issued = bool(payload.get("refund_issued", True))
+    raw_refund_method = str(payload.get("refund_method") or sale_row["payment_method_code"]).strip().lower()
+    if raw_refund_method not in {"efectivo", "nequi", "bancolombia", "daviplata"}:
+        raw_refund_method = sale_row["payment_method_code"]
+
+    refund_method = raw_refund_method if refund_issued else None
+    refund_amount = round_money(sale_row["total"]) if refund_issued else 0.0
+
+    now = now_iso()
+
+    # 1. Revertir asignaciones de lotes exactamente como salieron
+    items_rows = conn.execute(
+        "SELECT * FROM sale_items WHERE sale_id = ?",
+        (sale_id,),
+    ).fetchall()
+
+    for item in items_rows:
+        alloc_rows = conn.execute(
+            "SELECT * FROM sale_lot_allocations WHERE sale_item_id = ?",
+            (item["id"],),
+        ).fetchall()
+
+        for alloc in alloc_rows:
+            lot_row = conn.execute(
+                "SELECT * FROM lots WHERE id = ? AND store_id = ?",
+                (alloc["lot_id"], store_id),
+            ).fetchone()
+            if not lot_row:
+                continue
+
+            prev_stock = round_qty(lot_row["available_quantity"])
+            restore_qty = round_qty(alloc["quantity"])
+            new_stock = round_qty(prev_stock + restore_qty)
+
+            conn.execute(
+                "UPDATE lots SET available_quantity = ?, updated_at = ? WHERE id = ? AND store_id = ?",
+                (new_stock, now, lot_row["id"], store_id),
+            )
+
+            # Movimiento compensatorio en Kardex
+            conn.execute(
+                """
+                INSERT INTO inventory_movements (
+                    id, store_id, product_id, lot_id, movement_type, quantity,
+                    previous_stock, new_stock, unit_cost, reason, reference_id, user_id, created_at
+                )
+                VALUES (?, ?, ?, ?, 'ENTRADA_ANULACION', ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    new_id("mov"),
+                    store_id,
+                    item["product_id"],
+                    lot_row["id"],
+                    restore_qty,
+                    prev_stock,
+                    new_stock,
+                    round_money(alloc["unit_cost"]),
+                    f"Anulación venta {sale_row['folio']} (Lote {alloc['lot_number']}): {reason}",
+                    sale_id,
+                    current_user["id"],
+                    now,
+                ),
+            )
+
+    # 2. Determinar impacto en turno de caja y trazabilidad post-cierre
+    open_shift_row = conn.execute(
+        "SELECT id FROM cash_shifts WHERE store_id = ? AND status = 'ABIERTO' LIMIT 1",
+        (store_id,),
+    ).fetchone()
+    current_open_shift_id = open_shift_row["id"] if open_shift_row else None
+
+    original_shift_id = sale_row["shift_id"]
+    original_shift_status = None
+    if original_shift_id:
+        orig_shf = conn.execute(
+            "SELECT status FROM cash_shifts WHERE id = ? AND store_id = ?",
+            (original_shift_id, store_id),
+        ).fetchone()
+        if orig_shf:
+            original_shift_status = orig_shf["status"]
+
+    # Si hay devolución de dinero, se imputa al turno abierto actual (si existe)
+    refund_shift_id = current_open_shift_id if refund_issued else None
+
+    # Si la venta pertenecía a un turno que YA está CERRADO (o no tenía turno abierto),
+    # registramos un ajuste post-cierre para conservar intacto el arqueo histórico cerrado
+    if original_shift_status == "CERRADO" or (original_shift_id is None and refund_issued):
+        conn.execute(
+            """
+            INSERT INTO post_closure_adjustments (
+                id, store_id, original_shift_id, active_shift_id, sale_id,
+                refund_amount, refund_method, reason, user_id, created_at
+            )
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                new_id("pca"),
+                store_id,
+                original_shift_id,
+                current_open_shift_id,
+                sale_id,
+                refund_amount,
+                refund_method or "SIN_DEVOLUCION",
+                reason,
+                current_user["id"],
+                now,
+            ),
+        )
+
+    # 3. Actualizar cabecera de la venta a ANULADA
+    conn.execute(
+        """
+        UPDATE sales
+        SET status = 'ANULADA',
+            voided_at = ?,
+            voided_by = ?,
+            void_reason = ?,
+            void_operation_id = ?,
+            refund_issued = ?,
+            refund_method = ?,
+            refund_amount = ?,
+            refund_shift_id = ?
+        WHERE id = ? AND store_id = ?
+        """,
+        (
+            now,
+            current_user["id"],
+            reason,
+            void_op_id,
+            1 if refund_issued else 0,
+            refund_method,
+            refund_amount,
+            refund_shift_id,
+            sale_id,
+            store_id,
+        ),
+    )
+
+    # 4. Si hay un turno abierto, recalcular sus totales inmediatamente
+    if current_open_shift_id:
+        recalculate_open_shift_totals(conn, store_id, current_open_shift_id)
+
+    return get_sale_by_id(conn, current_user, sale_id)
+

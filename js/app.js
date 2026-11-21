@@ -19,6 +19,7 @@ import { fetchLots } from './services/lots.js'
 import { fetchInventoryMovements } from './services/inventory.js'
 import { fetchSales } from './services/sales.js'
 import { fetchUsers } from './services/users.js'
+import { fetchCashShifts } from './services/shifts.js'
 import { renderAppShell, bindKeyboardShortcuts } from './ui/shell.js'
 
 /**
@@ -30,16 +31,19 @@ export async function refreshAllData() {
   if (!st.user) return
 
   const owner = isOwner(st.user)
-  const [categories, products, reviews] = await Promise.all([
+  const [categories, products, reviews, shiftsData] = await Promise.all([
     fetchCategories(),
     fetchProducts(owner),
     getPrivateReviewsLocal(),
+    fetchCashShifts(),
   ])
 
   const patch = {
     categories,
     products,
     reviews,
+    activeShift: shiftsData?.active_shift || null,
+    shiftHistory: shiftsData?.history || [],
   }
 
   if (owner) {

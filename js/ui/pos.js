@@ -30,6 +30,7 @@ import {
   renderKairoContextualReminderHTML,
   bindKairoReminderEvents,
 } from './mascot.js'
+import { openCashShiftModal } from './shifts.js'
 
 const PAYMENT_METHODS = [
   { code: 'efectivo', label: 'Efectivo' },
@@ -371,6 +372,15 @@ export function renderPOSViewHTML(st) {
             >
               ${icon('barcode', 15)}
               <span>Escanear</span>
+            </button>
+            <button
+              type="button"
+              class="btn ${st.activeShift ? 'btn-outline' : 'btn-primary'} btn-sm"
+              id="btn-pos-cash-shift"
+              title="${st.activeShift ? `Turno Abierto · Efectivo esperado: ${formatCOP(st.activeShift.expected_cash)}` : 'Abrir turno de caja con base inicial'}"
+            >
+              ${icon('pos', 15)}
+              <span>${st.activeShift ? `Caja (${formatCOP(st.activeShift.expected_cash)})` : 'Abrir Caja'}</span>
             </button>
             <button type="button" class="btn btn-outline btn-sm" id="btn-pos-my-sales">
               ${icon('sales', 15)}
@@ -1041,7 +1051,7 @@ export function bindPOSViewEvents(root, refreshCatalogAndContext) {
       }
       saleSubmissionPhase = 'idle'
       setState({ paymentMethod: method })
-      if (method === 'nequi' || method === 'bancolombia') {
+      if (method === 'nequi' || method === 'bancolombia' || method === 'daviplata') {
         const st = getState()
         if (st.cart.length > 0 && !st.transferVerification) {
           const { total } = calculateCartTotals(st.cart)
@@ -1078,6 +1088,10 @@ export function bindPOSViewEvents(root, refreshCatalogAndContext) {
     if (sale) openSaleReceiptModal(sale)
   })
 
+  root.querySelector('#btn-pos-cash-shift')?.addEventListener('click', () => {
+    openCashShiftModal(refreshCatalogAndContext)
+  })
+
   root.querySelector('#btn-pos-my-sales')?.addEventListener('click', async () => {
     try {
       const data = await fetchSales({})
@@ -1102,7 +1116,7 @@ export async function submitCurrentSale(refreshCatalogAndContext) {
 
   if (
     ui.requireTransferPhoto &&
-    (st.paymentMethod === 'nequi' || st.paymentMethod === 'bancolombia') &&
+    (st.paymentMethod === 'nequi' || st.paymentMethod === 'bancolombia' || st.paymentMethod === 'daviplata') &&
     !st.transferVerification
   ) {
     showToast(

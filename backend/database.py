@@ -7,12 +7,13 @@ import os
 import sqlite3
 import uuid
 from contextlib import contextmanager
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 DEFAULT_DB_PATH = BASE_DIR / "data" / "kairo_pos.sqlite3"
 MIGRATIONS_DIR = Path(__file__).resolve().parent / "migrations"
+COLOMBIA_TZ = timezone(timedelta(hours=-5))
 
 
 def get_db_path() -> Path:
@@ -30,7 +31,8 @@ def now_iso() -> str:
 
 
 def today_iso() -> str:
-    return datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    """Retorna la fecha actual YYYY-MM-DD en la zona horaria oficial de Colombia (America/Bogota, UTC-5)."""
+    return datetime.now(COLOMBIA_TZ).strftime("%Y-%m-%d")
 
 
 def new_id(prefix: str) -> str:

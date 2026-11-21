@@ -28,9 +28,12 @@ export function getUnitStep(unidad) {
   return 1
 }
 
-export function roundQty(value) {
+export function roundQty(value, unidad = null) {
   const num = typeof value === 'string' ? parseFloat(value.replace(',', '.')) : Number(value)
   if (!Number.isFinite(num)) return 0
+  if (unidad && !isBulkUnit(unidad)) {
+    return Math.round(num)
+  }
   return Math.round(num * 1000) / 1000
 }
 

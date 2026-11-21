@@ -32,6 +32,9 @@ export async function fetchSales(filters = {}) {
       if (filters.date_to) params.set('date_to', filters.date_to)
       if (filters.payment_method) params.set('payment_method', filters.payment_method)
       if (filters.user_id) params.set('user_id', filters.user_id)
+      if (filters.product_id) params.set('product_id', filters.product_id)
+      if (filters.shift_id) params.set('shift_id', filters.shift_id)
+      if (filters.status) params.set('status', filters.status)
       const q = params.toString() ? `?${params.toString()}` : ''
       const res = await apiRequest(`/api/sales${q}`)
       if (res?.sales) return res
@@ -41,4 +44,13 @@ export async function fetchSales(filters = {}) {
   }
   return getFilteredSalesLocal(filters, getState().user)
 }
+
+export async function voidSaleRequest(saleId, payload) {
+  const res = await apiRequest(`/api/sales/${encodeURIComponent(saleId)}/void`, {
+    method: 'POST',
+    body: payload,
+  })
+  return res.sale
+}
+
 

@@ -7,7 +7,7 @@ import {
 } from '../services/products.js'
 import { createLotRequest, adjustLotRequest } from '../services/lots.js'
 import { createUserRequest, updateUserRequest } from '../services/users.js'
-import { fetchSales } from '../services/sales.js'
+import { fetchSales, voidSaleRequest, generateClientOpId } from '../services/sales.js'
 import {
   PRODUCT_COLOR_PALETTE,
   buildAestheticFallbackSVG,
@@ -21,6 +21,7 @@ import { openDialog, closeDialog } from './dialog.js'
 import { openSaleReceiptModal } from './receipt.js'
 import { startCameraBarcodeReader } from './hardware.js'
 import { filterAndRankProducts } from '../utils/search.js'
+import { openCashShiftModal } from './shifts.js'
 
 const UNITS = [
   { code: 'und', label: 'Unidad (und)' },
@@ -1789,12 +1790,12 @@ export function renderSalesViewHTML(st) {
   if (!isOwner(st.user)) return ''
 
   const sales = st.sales || []
-  const summary = st.salesSummary || { count: 0, grand_total: 0, by_payment_method: {} }
+  const summary = st.salesSummary || { count: 0, grand_total: 0, voided_count: 0, voided_total: 0, by_payment_method: {} }
   const byMethod = summary.by_payment_method || {}
 
   const rowsHTML =
     sales.length === 0
-      ? `<tr><td colspan="7" class="empty-cell">
+      ? `<tr><td colspan="8" class="empty-cell">
           <p class="empty-title">No se encontraron ventas para los filtros seleccionados</p>
           <p class="empty-subtitle">Ajusta el rango de fechas o limpia los filtros para consultar el historial.</p>
         </td></tr>`
@@ -1807,18 +1808,38 @@ export function renderSalesViewHTML(st) {
             const itemsSummary = (s.items || [])
               .map((i) => `${escapeHTML(i.product_name)} (×${i.quantity})`)
               .join(', ')
+            const isVoided = s.status === 'ANULADA'
+            const statusBadge = isVoided
+              ? `<span class="status-badge badge-danger" title="Anulada por ${escapeHTML(s.voided_by_name || 'Dueño')}: ${escapeHTML(s.void_reason || '')}">ANULADA</span>`
+              : `<span class="status-badge badge-success">COMPLETADA</span>`
+
+            const tv = s.transfer_verification
+            const tvBadge = tv
+              ? `<span class="status-badge ${tv.verification_mode === 'EVIDENCIA_FOTO_QR' ? 'badge-success' : 'badge-warning'}" style="margin-left:4px;">${tv.verification_mode === 'EVIDENCIA_FOTO_QR' ? 'Foto QR' : 'Rev. Manual'}</span>`
+              : ''
+
             return `
-              <tr>
+              <tr class="${isVoided ? 'row-inactive' : ''}">
                 <td class="mono cell-nowrap"><strong>${escapeHTML(s.folio)}</strong></td>
                 <td class="mono cell-nowrap">${escapeHTML(dt)}</td>
+                <td class="cell-nowrap">${statusBadge}</td>
                 <td class="cell-nowrap">${escapeHTML(s.seller_name)} <span class="text-muted">(@${escapeHTML(s.seller_username)})</span></td>
-                <td class="cell-nowrap"><span class="status-badge badge-neutral">${escapeHTML(s.payment_method_name)}</span></td>
+                <td class="cell-nowrap"><span class="status-badge badge-neutral">${escapeHTML(s.payment_method_name)}</span>${tvBadge}</td>
                 <td class="cell-truncate" title="${escapeHTML(itemsSummary)}">${escapeHTML(itemsSummary)}</td>
                 <td class="num cell-nowrap"><strong>${formatCOP(s.total)}</strong></td>
                 <td class="actions-cell">
                   <button type="button" class="btn btn-outline btn-xs" data-sale-receipt="${s.id}">
                     ${icon('printer', 12)} Comprobante
                   </button>
+                  ${
+                    !isVoided
+                      ? `
+                    <button type="button" class="btn btn-outline btn-xs text-danger" data-void-sale="${s.id}" title="Anular venta y reingresar stock a lotes originales">
+                      ${icon('close', 12)} Anular
+                    </button>
+                  `
+                      : ''
+                  }
                 </td>
               </tr>
             `
@@ -1829,14 +1850,20 @@ export function renderSalesViewHTML(st) {
     <section class="admin-section">
       <header class="section-header-bar">
         <div>
-          <h1 class="page-title">Registro e Historial de Ventas</h1>
-          <p class="page-subtitle">Auditoría de transacciones, desglose por medios de pago y filtros por fecha, producto y vendedor.</p>
+          <h1 class="page-title">Registro, Anulaciones y Arqueo de Ventas</h1>
+          <p class="page-subtitle">Auditoría de transacciones, control de turnos de caja, anulación con reversión de lotes FEFO y desglose por medio de pago.</p>
+        </div>
+        <div class="header-actions-group">
+          <button type="button" class="btn btn-primary" id="btn-sales-open-shift-modal">
+            ${icon('pos', 15)}
+            <span>${st.activeShift ? `Turno Abierto (${formatCOP(st.activeShift.expected_cash)})` : 'Abrir / Arqueo de Caja'}</span>
+          </button>
         </div>
       </header>
 
       <div class="metrics-strip">
         <div class="metric-card">
-          <span class="metric-label">Total Ventas Filtradas (${summary.count})</span>
+          <span class="metric-label">Ventas Vigentes (${summary.completed_count ?? summary.count})</span>
           <strong class="metric-val">${formatCOP(summary.grand_total)}</strong>
         </div>
         <div class="metric-card">
@@ -1855,6 +1882,16 @@ export function renderSalesViewHTML(st) {
           <span class="metric-label">Daviplata</span>
           <strong class="metric-val">${formatCOP(byMethod.daviplata || 0)}</strong>
         </div>
+        ${
+          summary.voided_count > 0
+            ? `
+          <div class="metric-card">
+            <span class="metric-label">Anuladas (${summary.voided_count})</span>
+            <strong class="metric-val text-danger">${formatCOP(summary.voided_total || 0)}</strong>
+          </div>
+        `
+            : ''
+        }
       </div>
 
       <form id="sales-filter-form" class="filter-toolbar">
@@ -1910,11 +1947,12 @@ export function renderSalesViewHTML(st) {
             <tr>
               <th>Folio</th>
               <th>Fecha y Hora</th>
+              <th>Estado</th>
               <th>Vendedor</th>
               <th>Método</th>
               <th>Artículos Vendidos</th>
               <th class="num">Total</th>
-              <th>Comprobante</th>
+              <th>Acciones</th>
             </tr>
           </thead>
           <tbody>
@@ -1926,7 +1964,137 @@ export function renderSalesViewHTML(st) {
   `
 }
 
-export function bindSalesViewEvents(root) {
+export function openVoidSaleModal(sale, refreshAll) {
+  if (!sale) return
+  if (!isOwner(getState().user)) {
+    showToast('error', 'Permiso denegado: solo el Dueño puede anular ventas.')
+    return
+  }
+
+  let voidOpId = generateClientOpId()
+
+  const allocSummary = (sale.items || [])
+    .map((item) => {
+      const lots = (item.lots || []).map((l) => `Lote ${escapeHTML(l.lot_number)} (+${l.quantity})`).join(', ')
+      return `<li><strong>${escapeHTML(item.product_name)}</strong>: +${formatQty(item.quantity, item.unit)} → ${lots || 'Lote original'}</li>`
+    })
+    .join('')
+
+  openDialog({
+    title: `Anular Venta · ${sale.folio}`,
+    subtitle: 'Operación atómica e irreversible: devuelve las unidades a sus lotes originales y registra el movimiento en el Kardex.',
+    maxWidth: '540px',
+    bodyHTML: `
+      <form id="form-void-sale" class="form-stack">
+        <div class="callout-card" style="padding:12px;">
+          <div class="fieldset-title">Reingreso Automático a Lotes Originales</div>
+          <ul style="margin:6px 0 0 18px; padding:0; font-size:var(--text-sm);">
+            ${allocSummary}
+          </ul>
+          <p class="cell-sub" style="margin-top:6px;">
+            Nota: Si algún lote original ya superó su fecha de vencimiento, recibirá las unidades devueltas pero permanecerá bloqueado para nuevas ventas.
+          </p>
+        </div>
+
+        <div class="form-field">
+          <label for="void-reason-input">Motivo Obligatorio de la Anulación *</label>
+          <input
+            id="void-reason-input"
+            type="text"
+            required
+            minlength="3"
+            placeholder="Ej. Error de digitación en cobro / Devolución inmediata del cliente"
+            autofocus
+          />
+        </div>
+
+        <div class="callout-card" style="padding:12px;">
+          <label style="display:flex; align-items:center; gap:8px; font-weight:600; cursor:pointer;">
+            <input type="checkbox" id="void-refund-issued" checked style="width:18px; height:18px;" />
+            <span>Se devolvió el dinero al cliente (${formatCOP(sale.total)})</span>
+          </label>
+          <p class="cell-sub" style="margin-top:4px;">
+            Desmarca esta casilla si solo estás anulando el comprobante por error administrativo sin salida de dinero real.
+          </p>
+
+          <div class="form-field" id="void-refund-method-wrap" style="margin-top:10px;">
+            <label for="void-refund-method">Medio real por el que se devolvió el dinero</label>
+            <select id="void-refund-method">
+              <option value="efectivo" ${sale.payment_method === 'efectivo' ? 'selected' : ''}>Efectivo (descuenta del cajón físico)</option>
+              <option value="nequi" ${sale.payment_method === 'nequi' ? 'selected' : ''}>Nequi (transferencia)</option>
+              <option value="bancolombia" ${sale.payment_method === 'bancolombia' ? 'selected' : ''}>Bancolombia (transferencia)</option>
+              <option value="daviplata" ${sale.payment_method === 'daviplata' ? 'selected' : ''}>Daviplata (transferencia)</option>
+            </select>
+          </div>
+        </div>
+
+        <div id="void-sale-error" class="alert-error" role="alert" hidden></div>
+
+        <div class="dialog-actions">
+          <button type="button" class="btn btn-ghost" data-dialog-close>Cancelar</button>
+          <button type="submit" class="btn btn-danger" id="btn-confirm-void-sale">
+            ${icon('close', 15)}
+            <span>Confirmar Anulación de Venta</span>
+          </button>
+        </div>
+      </form>
+    `,
+    onMount(modal) {
+      const chkRefund = modal.querySelector('#void-refund-issued')
+      const methodWrap = modal.querySelector('#void-refund-method-wrap')
+      chkRefund?.addEventListener('change', () => {
+        if (methodWrap) methodWrap.hidden = !chkRefund.checked
+      })
+
+      const form = modal.querySelector('#form-void-sale')
+      const errBox = modal.querySelector('#void-sale-error')
+      const btnSubmit = modal.querySelector('#btn-confirm-void-sale')
+
+      form?.addEventListener('submit', async (e) => {
+        e.preventDefault()
+        if (errBox) errBox.hidden = true
+        const reason = modal.querySelector('#void-reason-input')?.value.trim() || ''
+        const refundIssued = Boolean(chkRefund?.checked)
+        const refundMethod = modal.querySelector('#void-refund-method')?.value || sale.payment_method
+
+        if (btnSubmit) {
+          btnSubmit.disabled = true
+          btnSubmit.textContent = 'Anulando y revirtiendo stock...'
+        }
+
+        try {
+          const voidedSale = await voidSaleRequest(sale.id, {
+            void_operation_id: voidOpId,
+            reason,
+            refund_issued: refundIssued,
+            refund_method: refundMethod,
+          })
+          closeDialog()
+          if (typeof refreshAll === 'function') {
+            await refreshAll()
+          }
+          showToast('ok', `Venta ${voidedSale.folio} anulada y existencias reintegradas al Kardex.`)
+          openSaleReceiptModal(voidedSale)
+        } catch (err) {
+          if (errBox) {
+            errBox.textContent = err.message || 'No se pudo anular la venta.'
+            errBox.hidden = false
+          }
+          if (btnSubmit) {
+            btnSubmit.disabled = false
+            btnSubmit.textContent = 'Confirmar Anulación de Venta'
+          }
+        }
+      })
+    },
+  })
+}
+
+export function bindSalesViewEvents(root, refreshAll) {
+  root.querySelector('#btn-sales-open-shift-modal')?.addEventListener('click', () => {
+    openCashShiftModal(refreshAll)
+  })
+
   const form = root.querySelector('#sales-filter-form')
   form?.addEventListener('submit', async (e) => {
     e.preventDefault()
@@ -1975,6 +2143,14 @@ export function bindSalesViewEvents(root) {
       const sid = btn.getAttribute('data-sale-receipt')
       const sale = (getState().sales || []).find((s) => s.id === sid)
       if (sale) openSaleReceiptModal(sale)
+    })
+  })
+
+  root.querySelectorAll('[data-void-sale]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const sid = btn.getAttribute('data-void-sale')
+      const sale = (getState().sales || []).find((s) => s.id === sid)
+      if (sale) openVoidSaleModal(sale, refreshAll)
     })
   })
 }

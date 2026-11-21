@@ -26,11 +26,14 @@ from backend.services import (
     adjust_lot_inventory,
     authenticate_google_user,
     authenticate_user,
+    close_cash_shift,
     complete_google_store_registration,
     create_category,
     create_lot,
     create_product,
     create_user,
+    format_shift_detail,
+    get_current_cash_shift,
     is_system_initialized,
     list_all_lots,
     list_inventory_movements,
@@ -38,9 +41,12 @@ from backend.services import (
     list_sales,
     list_users,
     migrate_local_data_to_store,
+    open_cash_shift,
+    register_cash_expense,
     register_sale,
     setup_initial_owner,
     update_user,
+    void_sale,
 )
 
 
@@ -589,7 +595,308 @@ class KairoSystemTestSuite(unittest.TestCase):
                 )
         self.assertIn("Existencias insuficientes", ctx.exception.message)
 
+    def test_08_cash_shift_lifecycle_expenses_and_void_reconciliation(self):
+        """
+        Verifica el flujo completo:
+        1. Apertura de turno con base inicial ($50.000) y bloqueo de apertura duplicada.
+        2. Venta en efectivo #1 ($15.000) y Venta en efectivo #2 ($10.000) -> cobros brutos en efectivo = $25.000.
+        3. Venta por transferencia Nequi ($20.000) -> reportada en el turno pero fuera del efectivo esperado en cajón.
+        4. Egreso en efectivo ($8.000 pago proveedor de pan).
+        5. Anulación de Venta en efectivo #2 ($10.000) con devolución de dinero en efectivo y reingreso de stock al lote original + Kardex.
+        6. Reintento de anulación con el mismo void_operation_id (idempotente) y rechazo de segunda anulación distinta (409).
+        7. Cierre de turno con conteo físico ($56.500 vs $57.000 esperado -> FALTANTE de -$500) y bloqueo de doble cierre.
+        """
+        with transaction() as conn:
+            setup = setup_initial_owner(
+                conn,
+                {
+                    "username": "dueno_turno",
+                    "full_name": "Dueño Turnos",
+                    "password": "Password123!",
+                },
+            )
+            owner = setup["user"]
+
+            prod = create_product(
+                conn,
+                owner,
+                {
+                    "name": "Café Molido Premium 500g",
+                    "sku": "CAF-500",
+                    "unit": "und",
+                    "sale_price": 5000,
+                    "min_stock": 2,
+                    "initial_lot": {
+                        "lot_number": "LOTE-CAFE-01",
+                        "quantity": 20,
+                        "unit_cost": 3500,
+                    },
+                },
+            )
+
+            # 1. Abrir turno con base inicial $50.000
+            shift = open_cash_shift(conn, owner, {"opening_cash": 50000, "notes": "Apertura turno mañana"})
+            self.assertEqual(shift["status"], "ABIERTO")
+            self.assertEqual(shift["opening_cash"], 50000)
+            self.assertEqual(shift["expected_cash"], 50000)
+
+        # No debe permitir abrir otro turno mientras haya uno abierto
+        with self.assertRaises(DomainError) as ctx:
+            with transaction() as conn:
+                open_cash_shift(conn, owner, {"opening_cash": 20000})
+        self.assertEqual(ctx.exception.status_code, 409)
+
+        # 2. Venta en efectivo #1: 3 unidades x $5.000 = $15.000
+        with transaction() as conn:
+            sale_cash_1 = register_sale(
+                conn,
+                owner,
+                {
+                    "payment_method": "efectivo",
+                    "items": [{"product_id": prod["id"], "quantity": 3}],
+                    "amount_received": 20000,
+                },
+            )
+        self.assertEqual(sale_cash_1["total"], 15000)
+        self.assertEqual(sale_cash_1["shift_id"], shift["id"])
+
+        # Venta en efectivo #2: 2 unidades x $5.000 = $10.000 (será anulada más adelante)
+        with transaction() as conn:
+            sale_cash_2 = register_sale(
+                conn,
+                owner,
+                {
+                    "payment_method": "efectivo",
+                    "items": [{"product_id": prod["id"], "quantity": 2}],
+                    "amount_received": 10000,
+                },
+            )
+        self.assertEqual(sale_cash_2["total"], 10000)
+
+        # 3. Venta por transferencia Nequi: 4 unidades x $5.000 = $20.000
+        with transaction() as conn:
+            sale_nequi = register_sale(
+                conn,
+                owner,
+                {
+                    "payment_method": "nequi",
+                    "items": [{"product_id": prod["id"], "quantity": 4}],
+                    "transfer_verification": {
+                        "channel": "Nequi",
+                        "reference": "NEQ-998877",
+                        "verification_mode": "EVIDENCIA_FOTO_QR",
+                        "photo_data_url": "data:image/jpeg;base64,/9j/4AAQSkZJRg==",
+                    },
+                },
+            )
+        self.assertEqual(sale_nequi["total"], 20000)
+        self.assertEqual(sale_nequi["transfer_verification"]["verification_mode"], "EVIDENCIA_FOTO_QR")
+
+        # Verificar stock actual: 20 - (3 + 2 + 4) = 11 unidades
+        with readonly_connection() as conn:
+            p_mid = list_products(conn, owner)[0]
+            self.assertEqual(p_mid["available_stock"], 11)
+
+        # 4. Registrar egreso menor en efectivo: $8.000
+        with transaction() as conn:
+            exp_res = register_cash_expense(
+                conn,
+                owner,
+                {"amount": 8000, "reason": "Pago proveedor de pan y bolsas"},
+            )
+        # Hasta aquí: Base 50.000 + Efectivo (15.000 + 10.000) - Egreso 8.000 = 67.000
+        self.assertEqual(exp_res["shift"]["expected_cash"], 67000)
+        self.assertEqual(exp_res["shift"]["transfer_sales_total"], 20000)
+
+        # 5. Anular Venta en efectivo #2 ($10.000) con devolución de dinero en efectivo
+        void_op = "void-op-12345"
+        with transaction() as conn:
+            voided = void_sale(
+                conn,
+                owner,
+                sale_cash_2["id"],
+                {
+                    "void_operation_id": void_op,
+                    "reason": "Cliente solicitó devolución inmediata por producto equivocado",
+                    "refund_issued": True,
+                    "refund_method": "efectivo",
+                },
+            )
+        self.assertEqual(voided["status"], "ANULADA")
+        self.assertTrue(voided["refund_issued"])
+        self.assertEqual(voided["refund_amount"], 10000)
+        self.assertEqual(voided["voided_by"], owner["id"])
+
+        # 6. Reintento idempotente con el mismo void_operation_id no debe fallar ni devolver stock dos veces
+        with transaction() as conn:
+            voided_retry = void_sale(
+                conn,
+                owner,
+                sale_cash_2["id"],
+                {
+                    "void_operation_id": void_op,
+                    "reason": "Cliente solicitó devolución inmediata por producto equivocado",
+                    "refund_issued": True,
+                    "refund_method": "efectivo",
+                },
+            )
+        self.assertEqual(voided_retry["id"], sale_cash_2["id"])
+
+        # Un nuevo intento con distinto operation_id sobre una venta ya anulada debe lanzar 409
+        with self.assertRaises(DomainError) as ctx:
+            with transaction() as conn:
+                void_sale(
+                    conn,
+                    owner,
+                    sale_cash_2["id"],
+                    {"void_operation_id": "otro-op", "reason": "Intento duplicado"},
+                )
+        self.assertEqual(ctx.exception.status_code, 409)
+
+        # El stock debe haberse restaurado en +2 unidades (11 + 2 = 13) y quedar movimiento ENTRADA_ANULACION en Kardex
+        with readonly_connection() as conn:
+            p_after_void = list_products(conn, owner)[0]
+            self.assertEqual(p_after_void["available_stock"], 13)
+            movs = list_inventory_movements(conn, owner, {"movement_type": "ENTRADA_ANULACION"})
+            self.assertEqual(len(movs), 1)
+            self.assertEqual(movs[0]["quantity"], 2)
+
+        # 7. Cerrar el turno con efectivo contado $56.500 (Esperado: 50.000 + 25.000 - 8.000 - 10.000 = 57.000)
+        # Diferencia: 56.500 - 57.000 = -500 (FALTANTE)
+        with transaction() as conn:
+            closed_shift = close_cash_shift(
+                conn,
+                owner,
+                shift["id"],
+                {"counted_cash": 56500, "closing_notes": "Faltaron $500 en monedas"},
+            )
+        self.assertEqual(closed_shift["status"], "CERRADO")
+        self.assertEqual(closed_shift["expected_cash"], 57000)
+        self.assertEqual(closed_shift["counted_cash"], 56500)
+        self.assertEqual(closed_shift["difference_cash"], -500)
+        self.assertEqual(closed_shift["difference_status"], "FALTANTE")
+
+        # Bloqueo de doble cierre
+        with self.assertRaises(DomainError) as ctx:
+            with transaction() as conn:
+                close_cash_shift(conn, owner, shift["id"], {"counted_cash": 57000})
+        self.assertEqual(ctx.exception.status_code, 409)
+
+    def test_09_void_unauthorized_post_closure_and_expired_lot_protection(self):
+        """
+        Verifica:
+        1. Un Tendero sin permiso recibe 403 al intentar anular una venta.
+        2. Al anular una venta de un turno YA CERRADO, el arqueo histórico cerrado permanece intacto
+           y se registra un asiento auditable en post_closure_adjustments.
+        3. Si el lote original de la venta vence antes de la anulación, la devolución restaura la cantidad física
+           en el lote pero el sistema NO vuelve vendible ese lote vencido.
+        """
+        with transaction() as conn:
+            setup = setup_initial_owner(
+                conn,
+                {
+                    "username": "dueno_post",
+                    "full_name": "Dueño Post Cierre",
+                    "password": "Password123!",
+                },
+            )
+            owner = setup["user"]
+            tendero = create_user(
+                conn,
+                owner,
+                {
+                    "username": "cajero_post",
+                    "full_name": "Cajero Turno",
+                    "password": "Password123!",
+                    "role": "tendero",
+                },
+            )
+
+            tomorrow = (datetime.now(timezone.utc) + timedelta(days=2)).strftime("%Y-%m-%d")
+            prod = create_product(
+                conn,
+                owner,
+                {
+                    "name": "Yogurt Griego Natural",
+                    "sku": "YOG-GR-01",
+                    "unit": "und",
+                    "sale_price": 4000,
+                    "min_stock": 1,
+                    "initial_lot": {
+                        "lot_number": "LOTE-YOG-EXP",
+                        "quantity": 5,
+                        "unit_cost": 2500,
+                        "expiration_date": tomorrow,
+                    },
+                },
+            )
+
+            # Abrir turno 1, vender 2 unidades en efectivo ($8.000) y cerrar turno 1 cuadrado ($38.000)
+            shift1 = open_cash_shift(conn, tendero, {"opening_cash": 30000})
+            sale = register_sale(
+                conn,
+                tendero,
+                {
+                    "payment_method": "efectivo",
+                    "items": [{"product_id": prod["id"], "quantity": 2}],
+                    "amount_received": 8000,
+                },
+            )
+            closed_s1 = close_cash_shift(conn, tendero, shift1["id"], {"counted_cash": 38000})
+            self.assertEqual(closed_s1["expected_cash"], 38000)
+            self.assertEqual(closed_s1["difference_status"], "CUADRADO")
+
+        # 1. El Tendero intenta anular la venta -> Debe rechazarse con 403 AuthError
+        with self.assertRaises(AuthError) as ctx:
+            with transaction() as conn:
+                void_sale(conn, tendero, sale["id"], {"reason": "Intento de cajero sin permiso"})
+        self.assertEqual(ctx.exception.status_code, 403)
+
+        # 2. Simular que el lote venció (actualizando su expiration_date a ayer) antes de la anulación
+        yesterday = (datetime.now(timezone.utc) - timedelta(days=2)).strftime("%Y-%m-%d")
+        with transaction() as conn:
+            conn.execute("UPDATE lots SET expiration_date = ? WHERE product_id = ?", (yesterday, prod["id"]))
+
+            # Abrir turno 2 ($40.000 base) y que el Dueño anule la venta del turno 1 cerrado con devolución en efectivo
+            shift2 = open_cash_shift(conn, owner, {"opening_cash": 40000})
+            void_sale(
+                conn,
+                owner,
+                sale["id"],
+                {
+                    "reason": "Devolución post-cierre autorizada por Dueño",
+                    "refund_issued": True,
+                    "refund_method": "efectivo",
+                },
+            )
+
+        with readonly_connection() as conn:
+            # El arqueo histórico del Turno 1 cerrado debe seguir intacto ($38.000 esperado, $38.000 contado, CUADRADO)
+            s1_after = format_shift_detail(conn, owner["store_id"], shift1["id"])
+            self.assertEqual(s1_after["expected_cash"], 38000)
+            self.assertEqual(s1_after["counted_cash"], 38000)
+            self.assertEqual(s1_after["difference_status"], "CUADRADO")
+            # Y debe tener registrado el ajuste post-cierre auditable
+            self.assertEqual(len(s1_after["post_closure_adjustments"]), 1)
+            self.assertEqual(s1_after["post_closure_adjustments"][0]["refund_amount"], 8000)
+
+            # El Turno 2 abierto absorbió la salida de $8.000 en efectivo (40.000 - 8.000 = 32.000 esperado)
+            s2_after = format_shift_detail(conn, owner["store_id"], shift2["id"])
+            self.assertEqual(s2_after["cash_refunds_total"], 8000)
+            self.assertEqual(s2_after["expected_cash"], 32000)
+
+            # 3. Verificar que el lote vencido recibió las 2 unidades devueltas (3 + 2 = 5 en físico),
+            # pero el stock vendible (available_stock) es 0 porque el lote está VENCIDO
+            lots_check = list_all_lots(conn, owner, product_id=prod["id"])
+            self.assertEqual(lots_check[0]["available_quantity"], 5)
+            self.assertTrue(lots_check[0]["is_expired"])
+
+            prods_check = list_products(conn, owner)
+            self.assertEqual(prods_check[0]["available_stock"], 0)
+            self.assertEqual(prods_check[0]["expired_stock"], 5)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
+
 

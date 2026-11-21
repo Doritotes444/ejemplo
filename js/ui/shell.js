@@ -672,7 +672,7 @@ export function renderAppShell(root, { onAuthenticated, onLogout, refreshAll }) 
   } else if (owner && activeRoute === 'inventory') {
     bindInventoryViewEvents(root, refreshAll)
   } else if (owner && activeRoute === 'sales') {
-    bindSalesViewEvents(root)
+    bindSalesViewEvents(root, refreshAll)
   } else if (owner && activeRoute === 'users') {
     bindUsersViewEvents(root, refreshAll)
   } else if (owner && activeRoute === 'settings') {

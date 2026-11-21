@@ -30,11 +30,14 @@ from backend.services import (
     adjust_lot_inventory,
     authenticate_google_user,
     authenticate_user,
+    close_cash_shift,
     complete_google_store_registration,
     create_category,
     create_lot,
     create_product,
     create_user,
+    format_shift_detail,
+    get_current_cash_shift,
     get_sale_by_id,
     is_system_initialized,
     list_all_lots,
@@ -44,10 +47,13 @@ from backend.services import (
     list_sales,
     list_users,
     migrate_local_data_to_store,
+    open_cash_shift,
+    register_cash_expense,
     register_sale,
     setup_initial_owner,
     update_product,
     update_user,
+    void_sale,
 )
 
 COOKIE_NAME = "kairo_session"
@@ -60,6 +66,13 @@ mimetypes.add_type("image/svg+xml", ".svg")
 class KairoRequestHandler(SimpleHTTPRequestHandler):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, directory=str(ROOT_DIR), **kwargs)
+
+    def end_headers(self):
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("X-Frame-Options", "DENY")
+        self.send_header("Referrer-Policy", "strict-origin-when-cross-origin")
+        self.send_header("Permissions-Policy", "camera=(self), geolocation=(), microphone=()")
+        super().end_headers()
 
     def log_message(self, format_str, *args):
         # Registro limpio en consola
@@ -101,7 +114,6 @@ class KairoRequestHandler(SimpleHTTPRequestHandler):
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(payload)))
         self.send_header("Cache-Control", "no-store")
-        self.send_header("X-Content-Type-Options", "nosniff")
 
         if set_cookie_token:
             cookie_val = (
@@ -348,6 +360,8 @@ class KairoRequestHandler(SimpleHTTPRequestHandler):
                     "user_id": query.get("user_id", [None])[0],
                     "product_id": query.get("product_id", [None])[0],
                     "payment_method": query.get("payment_method", [None])[0],
+                    "shift_id": query.get("shift_id", [None])[0],
+                    "status": query.get("status", [None])[0],
                 }
                 with readonly_connection() as conn:
                     user = get_authenticated_user(conn, token)
@@ -361,6 +375,57 @@ class KairoRequestHandler(SimpleHTTPRequestHandler):
                     user = get_authenticated_user(conn, token)
                     sale = get_sale_by_id(conn, user, sale_id)
                 self._send_json({"sale": sale})
+                return
+
+            if method == "POST" and len(parts) == 4 and parts[1] == "sales" and parts[3] == "void":
+                sale_id = parts[2]
+                body = self._read_json_body()
+                with transaction() as conn:
+                    user = get_authenticated_user(conn, token)
+                    sale = void_sale(conn, user, sale_id, body)
+                self._send_json({"sale": sale})
+                return
+
+            # Turnos de Caja y Arqueo (Cash Shifts & Expenses)
+            if method == "GET" and path in ("/api/cash-shifts", "/api/cash-shifts/current"):
+                with readonly_connection() as conn:
+                    user = get_authenticated_user(conn, token)
+                    res = get_current_cash_shift(conn, user)
+                self._send_json(res)
+                return
+
+            if method == "POST" and path == "/api/cash-shifts/open":
+                body = self._read_json_body()
+                with transaction() as conn:
+                    user = get_authenticated_user(conn, token)
+                    shift = open_cash_shift(conn, user, body)
+                self._send_json({"shift": shift}, status=201)
+                return
+
+            if method == "POST" and path == "/api/cash-shifts/expenses":
+                body = self._read_json_body()
+                with transaction() as conn:
+                    user = get_authenticated_user(conn, token)
+                    res = register_cash_expense(conn, user, body)
+                self._send_json(res, status=201)
+                return
+
+            if method == "POST" and len(parts) == 4 and parts[1] == "cash-shifts" and parts[3] == "close":
+                shift_id = parts[2]
+                body = self._read_json_body()
+                with transaction() as conn:
+                    user = get_authenticated_user(conn, token)
+                    shift = close_cash_shift(conn, user, shift_id, body)
+                self._send_json({"shift": shift})
+                return
+
+            if method == "GET" and len(parts) == 3 and parts[1] == "cash-shifts":
+                shift_id = parts[2]
+                with readonly_connection() as conn:
+                    user = get_authenticated_user(conn, token)
+                    store_id = user.get("store_id") or "main_store"
+                    shift = format_shift_detail(conn, store_id, shift_id)
+                self._send_json({"shift": shift})
                 return
 
             # Administración de Usuarios (Exclusivo Dueño)

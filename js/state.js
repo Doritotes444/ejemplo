@@ -26,6 +26,10 @@ const state = {
   },
   users: [],
 
+  // Turnos y Arqueo de Caja
+  activeShift: null,
+  shiftHistory: [],
+
   // Estado operativo del POS y Hardware
   cart: [],
   posSearch: '',

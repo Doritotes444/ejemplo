@@ -457,7 +457,7 @@ export function renderAuthScreen(container, onAuthenticated) {
                         type="text"
                         required
                         minlength="3"
-                        value="dueno"
+                        placeholder="ej. carlos_dueno"
                       />
                     </div>
                     <div class="form-field">
@@ -467,8 +467,8 @@ export function renderAuthScreen(container, onAuthenticated) {
                         name="password"
                         type="password"
                         required
-                        minlength="6"
-                        value="Password2026!"
+                        minlength="8"
+                        placeholder="Mínimo 8 caracteres"
                       />
                     </div>
                   </div>
@@ -490,7 +490,7 @@ export function renderAuthScreen(container, onAuthenticated) {
                     name="username"
                     type="text"
                     required
-                    placeholder="dueno o tendero"
+                    placeholder="Ingresa tu usuario"
                     autofocus
                   />
                 </div>
@@ -511,20 +511,6 @@ export function renderAuthScreen(container, onAuthenticated) {
                 <button type="submit" id="login-submit-btn" class="btn btn-primary btn-block">
                   Acceder al Panel
                 </button>
-
-                <div class="quick-role-switch">
-                  <span class="section-micro-label">Acceso rápido por perfil operativo</span>
-                  <div class="form-row-2">
-                    <button type="button" class="btn btn-outline btn-sm" id="btn-quick-tendero">
-                      ${icon('pos', 14)}
-                      <span>Modo Tendero (POS)</span>
-                    </button>
-                    <button type="button" class="btn btn-outline btn-sm" id="btn-quick-dueno">
-                      ${icon('shield', 14)}
-                      <span>Modo Dueño (Admin)</span>
-                    </button>
-                  </div>
-                </div>
               </form>
             `
           }
@@ -612,33 +598,6 @@ export function renderAuthScreen(container, onAuthenticated) {
         displayError(err.message || 'Credenciales inválidas.')
         submitBtn.disabled = false
         submitBtn.textContent = 'Acceder al Panel'
-      }
-    })
-
-    container.querySelector('#btn-quick-tendero')?.addEventListener('click', async () => {
-      try {
-        const res = await loginWithCredentials('tendero', 'Tendero2026!')
-        setState({ user: res.user })
-        await onAuthenticated(res.user)
-      } catch (err) {
-        displayError(err.message)
-      }
-    })
-
-    container.querySelector('#btn-quick-dueno')?.addEventListener('click', async () => {
-      try {
-        const owner = await import('../core/localStore.js').then((m) =>
-          m.findQuickLoginOwnerLocal()
-        )
-        if (owner) {
-          const res = await loginWithCredentials(owner.username, owner.password)
-          setState({ user: res.user })
-          await onAuthenticated(res.user)
-        } else {
-          displayError('No se encontró una cuenta de Dueño activa.')
-        }
-      } catch (err) {
-        displayError(err.message)
       }
     })
   }

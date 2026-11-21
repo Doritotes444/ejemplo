@@ -52,12 +52,16 @@ export function openDialog({
   backdrop.setAttribute('aria-modal', 'true')
   backdrop.setAttribute('aria-labelledby', titleId)
 
+  const safeMaxWidth = /^[0-9]+(px|rem|%|vw)$/.test(String(maxWidth).trim())
+    ? String(maxWidth).trim()
+    : '540px'
+
   backdrop.innerHTML = `
-    <div class="dialog-panel" style="max-width: ${maxWidth}">
+    <div class="dialog-panel" style="max-width: ${safeMaxWidth}">
       <header class="dialog-header">
         <div>
-          <h3 class="dialog-title" id="${titleId}">${title}</h3>
-          ${subtitle ? `<p class="dialog-subtitle">${subtitle}</p>` : ''}
+          <h3 class="dialog-title" id="${titleId}"></h3>
+          ${subtitle ? `<p class="dialog-subtitle"></p>` : ''}
         </div>
         <button type="button" class="btn-icon" data-dialog-close aria-label="Cerrar ventana">
           ${icon('close', 16)}
@@ -68,6 +72,10 @@ export function openDialog({
       </div>
     </div>
   `
+  const titleEl = backdrop.querySelector('.dialog-title')
+  if (titleEl) titleEl.textContent = String(title ?? '')
+  const subEl = backdrop.querySelector('.dialog-subtitle')
+  if (subEl && subtitle) subEl.textContent = String(subtitle ?? '')
 
   backdrop.addEventListener('click', (e) => {
     if (e.target === backdrop || e.target.closest('[data-dialog-close]')) {
