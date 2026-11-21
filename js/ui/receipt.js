@@ -163,7 +163,32 @@ export function openSaleReceiptModal(sale) {
         ${sale.notes ? `<div class="receipt-notes">Observación: ${escapeHTML(sale.notes)}</div>` : ''}
       </div>
 
-      <div class="dialog-actions">
+      <!-- Panel de Revisión Previa para Compartir por WhatsApp -->
+      <div id="whatsapp-share-panel" class="callout-card" hidden style="margin-top:12px; padding:12px; border:1.5px solid var(--accent);">
+        <div class="fieldset-title" style="margin-bottom:6px;">Revisar Resumen antes de Enviar por WhatsApp</div>
+        <div class="form-field" style="margin-bottom:8px;">
+          <label for="wa-phone-input">Teléfono del Cliente (opcional, ej. 3001234567)</label>
+          <input id="wa-phone-input" type="tel" placeholder="Dejar vacío para elegir contacto en WhatsApp" />
+        </div>
+        <div class="form-field" style="margin-bottom:10px;">
+          <label for="wa-message-textarea">Mensaje del Comprobante (editable antes de enviar)</label>
+          <textarea id="wa-message-textarea" rows="6" style="font-family:var(--font-mono); font-size:12px;"></textarea>
+        </div>
+        <div style="display:flex; gap:8px; justify-content:flex-end;">
+          <button type="button" class="btn btn-ghost btn-sm" id="btn-wa-cancel">Ocultar</button>
+          <button type="button" class="btn btn-outline btn-sm" id="btn-wa-copy">Copiar Texto</button>
+          <button type="button" class="btn btn-primary btn-sm" id="btn-wa-send-confirm">
+            ${icon('check', 14)}
+            <span>Abrir WhatsApp y Enviar</span>
+          </button>
+        </div>
+      </div>
+
+      <div class="dialog-actions" style="flex-wrap:wrap; gap:8px;">
+        <button type="button" class="btn btn-outline" id="btn-share-whatsapp">
+          ${icon('pos', 15)}
+          <span>Compartir por WhatsApp</span>
+        </button>
         <button type="button" class="btn btn-outline" id="btn-print-receipt">
           ${icon('printer', 15)}
           <span>Imprimir Comprobante</span>
@@ -172,6 +197,64 @@ export function openSaleReceiptModal(sale) {
       </div>
     `,
     onMount(modal) {
+      const storeName = store?.store_name || 'KAIRO POS'
+      const defaultWaLines = [
+        `*${storeName}*`,
+        store?.nit ? `NIT: ${store.nit}` : null,
+        `Comprobante: *${sale.folio}* (${sale.status || 'COMPLETADA'})`,
+        `Fecha: ${dateStr}`,
+        `Atendido por: ${sale.seller_name || 'Cajero'}`,
+        `---------------------------`,
+        ...(sale.items || []).map(
+          (it) => `• ${it.product_name}: ${formatQty(it.quantity, it.unit)} x ${formatCOP(it.unit_price)} = *${formatCOP(it.subtotal)}*`
+        ),
+        `---------------------------`,
+        `*TOTAL: ${formatCOP(sale.total)}*`,
+        `Método de pago: ${sale.payment_method_name || sale.payment_method}`,
+        sale.status === 'ANULADA' ? `[COMPROBANTE ANULADO]: ${sale.void_reason || ''}` : `¡Gracias por tu compra!`,
+      ].filter(Boolean)
+
+      const defaultWaText = defaultWaLines.join('\n')
+      const waPanel = modal.querySelector('#whatsapp-share-panel')
+      const waTextarea = modal.querySelector('#wa-message-textarea')
+      const waPhoneInput = modal.querySelector('#wa-phone-input')
+
+      modal.querySelector('#btn-share-whatsapp')?.addEventListener('click', () => {
+        if (!waPanel) return
+        if (waTextarea && !waTextarea.value) {
+          waTextarea.value = defaultWaText
+        }
+        waPanel.hidden = !waPanel.hidden
+        if (!waPanel.hidden && waTextarea) {
+          waTextarea.focus()
+        }
+      })
+
+      modal.querySelector('#btn-wa-cancel')?.addEventListener('click', () => {
+        if (waPanel) waPanel.hidden = true
+      })
+
+      modal.querySelector('#btn-wa-copy')?.addEventListener('click', async () => {
+        const text = waTextarea?.value || defaultWaText
+        try {
+          await navigator.clipboard.writeText(text)
+        } catch {}
+      })
+
+      modal.querySelector('#btn-wa-send-confirm')?.addEventListener('click', () => {
+        const text = waTextarea?.value || defaultWaText
+        const rawPhone = (waPhoneInput?.value || '').replace(/\D/g, '')
+        const normalizedPhone = rawPhone
+          ? rawPhone.length === 10
+            ? `57${rawPhone}`
+            : rawPhone
+          : ''
+        const waUrl = normalizedPhone
+          ? `https://wa.me/${normalizedPhone}?text=${encodeURIComponent(text)}`
+          : `https://wa.me/?text=${encodeURIComponent(text)}`
+        window.open(waUrl, '_blank', 'noopener,noreferrer')
+      })
+
       let isPrinting = false
       modal.querySelector('#btn-print-receipt')?.addEventListener('click', () => {
         if (isPrinting) return

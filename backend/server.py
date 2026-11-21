@@ -337,6 +337,8 @@ class KairoRequestHandler(SimpleHTTPRequestHandler):
                 filters = {
                     "product_id": query.get("product_id", [None])[0],
                     "movement_type": query.get("movement_type", [None])[0],
+                    "date_from": query.get("date_from", [None])[0],
+                    "date_to": query.get("date_to", [None])[0],
                 }
                 with readonly_connection() as conn:
                     user = get_authenticated_user(conn, token)
@@ -388,9 +390,13 @@ class KairoRequestHandler(SimpleHTTPRequestHandler):
 
             # Turnos de Caja y Arqueo (Cash Shifts & Expenses)
             if method == "GET" and path in ("/api/cash-shifts", "/api/cash-shifts/current"):
+                filters = {
+                    "date_from": query.get("date_from", [None])[0],
+                    "date_to": query.get("date_to", [None])[0],
+                }
                 with readonly_connection() as conn:
                     user = get_authenticated_user(conn, token)
-                    res = get_current_cash_shift(conn, user)
+                    res = get_current_cash_shift(conn, user, filters)
                 self._send_json(res)
                 return
 

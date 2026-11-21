@@ -1179,16 +1179,16 @@ export async function submitCurrentSale(refreshCatalogAndContext) {
         mobileTicketOpen: false,
         lastCompletedSale: sale,
       },
-      false
+      true
     )
-
-    if (typeof refreshCatalogAndContext === 'function') {
-      await refreshCatalogAndContext()
-    }
 
     showToast('ok', `Venta ${sale.folio} registrada por ${formatCOP(sale.total)}.`)
     openSaleReceiptModal(sale)
     saleSubmissionPhase = 'idle'
+
+    if (typeof refreshCatalogAndContext === 'function') {
+      refreshCatalogAndContext().catch(() => {})
+    }
   } catch (err) {
     saleSubmissionPhase = 'error'
     showToast('error', err.message || 'Error al registrar la venta.')

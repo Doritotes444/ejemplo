@@ -9,6 +9,9 @@ import { saveNotificationSync } from './core/localStore.js'
 const state = {
   booting: true,
   initialized: false,
+  backendConnected: true,
+  isOnline: typeof navigator !== 'undefined' ? navigator.onLine !== false : true,
+  pwaInstallPromptAvailable: false,
   storeProfile: null,
   user: null,
   route: 'pos',

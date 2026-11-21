@@ -352,6 +352,19 @@ export function renderAuthScreen(container, onAuthenticated) {
             </p>
           </div>
 
+          ${
+            !st.backendConnected
+              ? `
+            <div class="callout-card" id="static-demo-banner" style="margin-bottom:14px; padding:10px 12px; border-left:3.5px solid var(--warning); background:var(--warning-bg);">
+              <strong style="font-size:var(--text-xs); text-transform:uppercase; color:var(--warning);">Entorno Demo Estático (Sin Servidor Compartido)</strong>
+              <p style="font-size:var(--text-xs); margin-top:3px; color:var(--text-primary);">
+                Esta URL corresponde a la demostración estática local (GitHub Pages). Los datos se guardan solo en este navegador. Para sincronizar celular y PC en tiempo real, accede desde la URL del servidor Kairo POS.
+              </p>
+            </div>
+          `
+              : ''
+          }
+
           <!-- Botón Oficial Continuar con Google -->
           <div class="google-auth-entry-block">
             <button

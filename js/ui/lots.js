@@ -22,6 +22,11 @@ import { openSaleReceiptModal } from './receipt.js'
 import { startCameraBarcodeReader } from './hardware.js'
 import { filterAndRankProducts } from '../utils/search.js'
 import { openCashShiftModal } from './shifts.js'
+import {
+  exportSalesToExcel,
+  exportShiftsToExcel,
+  exportKardexToExcel,
+} from '../utils/export.js'
 
 const UNITS = [
   { code: 'und', label: 'Unidad (und)' },
@@ -1747,7 +1752,23 @@ export function renderInventoryViewHTML(st) {
           : ''
       }
 
-      <h2 class="subsection-title">Historial de Movimientos (Kardex)</h2>
+      <div style="display:flex; justify-content:space-between; align-items:end; flex-wrap:wrap; gap:12px; margin-bottom:12px;">
+        <h2 class="subsection-title" style="margin:0;">Historial de Movimientos (Kardex)</h2>
+        <div style="display:flex; align-items:end; gap:8px; flex-wrap:wrap;">
+          <div class="form-field compact" style="margin:0;">
+            <label for="kardex-date-from">Desde</label>
+            <input id="kardex-date-from" type="date" value="${escapeHTML(st.kardexFilterFrom || '')}" />
+          </div>
+          <div class="form-field compact" style="margin:0;">
+            <label for="kardex-date-to">Hasta</label>
+            <input id="kardex-date-to" type="date" value="${escapeHTML(st.kardexFilterTo || '')}" />
+          </div>
+          <button type="button" class="btn btn-outline btn-sm" id="btn-export-kardex-excel">
+            ${icon('inventory', 14)}
+            <span>Exportar Kardex (Excel)</span>
+          </button>
+        </div>
+      </div>
       <div class="table-container">
         <table class="data-table">
           <thead>
@@ -1773,6 +1794,12 @@ export function renderInventoryViewHTML(st) {
 export function bindInventoryViewEvents(root, refreshAll) {
   root.querySelector('#btn-inv-new-lot')?.addEventListener('click', () => {
     openCreateLotModal(null, refreshAll)
+  })
+
+  root.querySelector('#btn-export-kardex-excel')?.addEventListener('click', () => {
+    const df = root.querySelector('#kardex-date-from')?.value || ''
+    const dt = root.querySelector('#kardex-date-to')?.value || ''
+    exportKardexToExcel(df, dt)
   })
 
   root.querySelectorAll('[data-inv-restock]').forEach((btn) => {
@@ -1853,8 +1880,16 @@ export function renderSalesViewHTML(st) {
           <h1 class="page-title">Registro, Anulaciones y Arqueo de Ventas</h1>
           <p class="page-subtitle">Auditoría de transacciones, control de turnos de caja, anulación con reversión de lotes FEFO y desglose por medio de pago.</p>
         </div>
-        <div class="header-actions-group">
-          <button type="button" class="btn btn-primary" id="btn-sales-open-shift-modal">
+        <div class="header-actions-group" style="flex-wrap:wrap; gap:8px;">
+          <button type="button" class="btn btn-outline btn-sm" id="btn-export-sales-excel" title="Exportar las ventas filtradas a archivo CSV compatible con Excel">
+            ${icon('sales', 14)}
+            <span>Exportar Ventas (Excel)</span>
+          </button>
+          <button type="button" class="btn btn-outline btn-sm" id="btn-export-shifts-excel" title="Exportar arqueos y turnos de caja filtrados por fecha a Excel">
+            ${icon('pos', 14)}
+            <span>Exportar Arqueos (Excel)</span>
+          </button>
+          <button type="button" class="btn btn-primary btn-sm" id="btn-sales-open-shift-modal">
             ${icon('pos', 15)}
             <span>${st.activeShift ? `Turno Abierto (${formatCOP(st.activeShift.expected_cash)})` : 'Abrir / Arqueo de Caja'}</span>
           </button>
@@ -2093,6 +2128,16 @@ export function openVoidSaleModal(sale, refreshAll) {
 export function bindSalesViewEvents(root, refreshAll) {
   root.querySelector('#btn-sales-open-shift-modal')?.addEventListener('click', () => {
     openCashShiftModal(refreshAll)
+  })
+
+  root.querySelector('#btn-export-sales-excel')?.addEventListener('click', () => {
+    exportSalesToExcel()
+  })
+
+  root.querySelector('#btn-export-shifts-excel')?.addEventListener('click', () => {
+    const df = root.querySelector('#sf-from')?.value || ''
+    const dt = root.querySelector('#sf-to')?.value || ''
+    exportShiftsToExcel(df, dt)
   })
 
   const form = root.querySelector('#sales-filter-form')

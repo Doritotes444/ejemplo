@@ -313,6 +313,38 @@ export function renderAppShell(root, { onAuthenticated, onLogout, refreshAll }) 
           </div>
 
           <div class="header-right">
+            ${
+              st.isOnline === false
+                ? `
+              <span class="status-badge badge-danger" id="conn-status-pill" title="Sin conexión a internet. Tu carrito está protegido; las ventas requieren confirmación del servidor.">
+                ${icon('alert', 13)}
+                <span>Sin conexión (Carrito protegido)</span>
+              </span>
+            `
+                : !st.backendConnected
+                  ? `
+              <span class="status-badge badge-warning" id="conn-status-pill" title="Ejecutando en modo Demo Local en este navegador (ej. GitHub Pages estático sin servidor compartido).">
+                ${icon('info', 13)}
+                <span>Modo Demo Local</span>
+              </span>
+            `
+                  : `
+              <span class="status-badge badge-success hide-on-xs" id="conn-status-pill" title="Conectado en vivo a la base de datos compartida del negocio.">
+                ${icon('check', 13)}
+                <span>En línea</span>
+              </span>
+            `
+            }
+            ${
+              st.pwaInstallPromptAvailable
+                ? `
+              <button type="button" class="btn btn-outline btn-xs" id="btn-header-install-pwa" title="Instalar Kairo POS en la pantalla de inicio">
+                ${icon('plus', 13)}
+                <span>Instalar App</span>
+              </button>
+            `
+                : ''
+            }
             <button
               type="button"
               class="btn-icon btn-header-notif ${unreadNotifsCount > 0 ? 'has-unread' : ''}"
@@ -600,6 +632,11 @@ export function renderAppShell(root, { onAuthenticated, onLogout, refreshAll }) 
   root.querySelector('#btn-sidebar-logout')?.addEventListener('click', handleDoLogout)
   root.querySelector('#btn-bottom-logout')?.addEventListener('click', handleDoLogout)
   root.querySelector('#btn-drawer-logout')?.addEventListener('click', handleDoLogout)
+
+  root.querySelector('#btn-header-install-pwa')?.addEventListener('click', async () => {
+    const { triggerPWAInstallPrompt } = await import('../app.js')
+    await triggerPWAInstallPrompt()
+  })
 
   root.querySelector('#btn-header-notifications')?.addEventListener('click', () => {
     setState({ notificationsOpen: !getState().notificationsOpen })

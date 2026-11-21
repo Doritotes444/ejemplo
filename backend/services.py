@@ -834,6 +834,12 @@ def list_inventory_movements(conn, current_user: dict, filters: Dict[str, Any]) 
     if filters.get("movement_type"):
         clauses.append("m.movement_type = ?")
         params.append(filters["movement_type"])
+    if filters.get("date_from"):
+        clauses.append("substr(m.created_at, 1, 10) >= ?")
+        params.append(str(filters["date_from"])[:10])
+    if filters.get("date_to"):
+        clauses.append("substr(m.created_at, 1, 10) <= ?")
+        params.append(str(filters["date_to"])[:10])
 
     where_sql = f"WHERE {' AND '.join(clauses)}" if clauses else ""
 
@@ -1849,9 +1855,10 @@ def open_cash_shift(conn, current_user: dict, payload: Dict[str, Any]) -> Dict[s
     return format_shift_detail(conn, store_id, shift_id)
 
 
-def get_current_cash_shift(conn, current_user: dict) -> Dict[str, Any]:
+def get_current_cash_shift(conn, current_user: dict, filters: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     require_role(current_user, {ROLE_DUENO, ROLE_TENDERO})
     store_id = current_user.get("store_id") or "main_store"
+    filters = filters or {}
 
     open_row = conn.execute(
         "SELECT id FROM cash_shifts WHERE store_id = ? AND status = 'ABIERTO' LIMIT 1",
@@ -1860,14 +1867,24 @@ def get_current_cash_shift(conn, current_user: dict) -> Dict[str, Any]:
 
     active_shift = format_shift_detail(conn, store_id, open_row["id"]) if open_row else None
 
+    clauses = ["store_id = ?"]
+    params: List[Any] = [store_id]
+    if filters.get("date_from"):
+        clauses.append("substr(opened_at, 1, 10) >= ?")
+        params.append(str(filters["date_from"])[:10])
+    if filters.get("date_to"):
+        clauses.append("substr(opened_at, 1, 10) <= ?")
+        params.append(str(filters["date_to"])[:10])
+
+    where_sql = " AND ".join(clauses)
     history_rows = conn.execute(
-        """
+        f"""
         SELECT id FROM cash_shifts
-        WHERE store_id = ?
+        WHERE {where_sql}
         ORDER BY opened_at DESC
-        LIMIT 25
+        LIMIT 100
         """,
-        (store_id,),
+        tuple(params),
     ).fetchall()
 
     history = [format_shift_detail(conn, store_id, r["id"]) for r in history_rows]

@@ -7,19 +7,23 @@ export function generateClientOpId() {
 }
 
 export async function registerSaleRequest(payload) {
+  const st = getState()
   const token = getStoredToken()
-  if (token) {
-    try {
-      const res = await apiRequest('/api/sales', {
-        method: 'POST',
-        body: payload,
-      })
-      if (res?.sale) return res.sale
-    } catch (err) {
-      if (err instanceof ApiError) throw err
+  if (token || st.backendConnected) {
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      throw new ApiError(
+        'Sin conexión a internet. La venta no se ha guardado aún; tu carrito permanece intacto para reintentar al recuperar red.',
+        503
+      )
     }
+    const res = await apiRequest('/api/sales', {
+      method: 'POST',
+      body: payload,
+    })
+    if (res?.sale) return res.sale
+    throw new ApiError('El servidor no confirmó el guardado de la venta.', 500)
   }
-  const currentUser = getState().user
+  const currentUser = st.user
   return createLocalSale(payload, currentUser)
 }
 

@@ -316,102 +316,169 @@ async function runSuite() {
     console.log('✓ Botón «X» descartado al 1er toque, persistencia en historial y CERO emojis validados.')
 
     // --------------------------------------------------------------------------
-    // REQUISITO 5: Benchmark riguroso del flujo POS móvil en 7 segundos
+    // REQUISITO 5: Benchmark riguroso del flujo POS móvil desde la 1.ª letra de búsqueda
     // --------------------------------------------------------------------------
-    console.log('\n--- VERIFICACIÓN REQUISITO 5: Medición del flujo POS móvil en 7 segundos ---')
-    console.log('Ejecutando 5 iteraciones completas (Selección -> Bandeja -> Carrito -> Cobro)...')
+    console.log('\n--- VERIFICACIÓN REQUISITO 5: Medición POS móvil (Desde 1.ª letra de búsqueda hasta venta guardada) ---')
 
-    const iterations = []
+    // Primero verificar gesto de swipe (> 8px) y selección sin auto-agregar
+    const touchSafetyCheck = await client.evaluate(`
+      (async () => {
+        const { getState, setState } = await import('/js/state.js');
+        setState({ cart: [], posSelectedProductId: null });
+
+        const tile = document.querySelector('.pos-product-tile:not([disabled])');
+        if (!tile) return { error: 'No tile' };
+
+        // 1. Simular swipe de 24px (> 8px) -> No debe seleccionar ni agregar al carrito
+        const tStart = new Event('touchstart', { bubbles: true });
+        tStart.touches = [{ clientX: 100, clientY: 200 }];
+        tile.dispatchEvent(tStart);
+
+        const tMove = new Event('touchmove', { bubbles: true });
+        tMove.touches = [{ clientX: 100, clientY: 224 }];
+        tile.dispatchEvent(tMove);
+
+        tile.click();
+        const selectedAfterSwipe = getState().posSelectedProductId;
+        const cartAfterSwipe = getState().cart.length;
+
+        // 2. Simular toque limpio -> Solo selecciona y abre bandeja, NO agrega al carrito aún
+        const tTap = new Event('touchstart', { bubbles: true });
+        tTap.touches = [{ clientX: 100, clientY: 200 }];
+        tile.dispatchEvent(tTap);
+
+        const tMoveClean = new Event('touchmove', { bubbles: true });
+        tMoveClean.touches = [{ clientX: 100, clientY: 200 }];
+        tile.dispatchEvent(tMoveClean);
+
+        tile.click();
+
+        const selectedAfterTap = getState().posSelectedProductId;
+        const cartAfterTapOnly = getState().cart.length;
+        const trayVisible = !!document.querySelector('#pos-mobile-selection-tray');
+
+        // Limpiar selección antes del benchmark
+        setState({ posSelectedProductId: null });
+
+        return {
+          swipeCancelledSelection: selectedAfterSwipe === null && cartAfterSwipe === 0,
+          tapOnlySelectedWithoutAdding: selectedAfterTap !== null && cartAfterTapOnly === 0 && trayVisible
+        };
+      })()
+    `)
+    console.log('Comprobación ergonómica táctil móvil:', touchSafetyCheck)
+    assert(touchSafetyCheck.swipeCancelledSelection === true, 'Deslizar (> 8px) no debe seleccionar ni agregar productos')
+    assert(touchSafetyCheck.tapOnlySelectedWithoutAdding === true, 'Tocar una fila en móvil solo debe seleccionar y abrir bandeja sin agregar al carrito')
+
+    console.log('Ejecutando 5 iteraciones completas (1.ª letra en búsqueda -> Selección -> Bandeja 1er toque -> Efectivo -> Guardado en servidor)...')
+
+    const autoIterations = []
+    const humanCadenceIterations = []
 
     for (let i = 1; i <= 5; i++) {
       const iterResult = await client.evaluate(`
         (async () => {
+          const { getState, setState } = await import('/js/state.js');
+          // Reset state and close any open dialogs BEFORE starting the stopwatch
+          const prevClose = document.querySelector('[data-dialog-close]');
+          if (prevClose) prevClose.click();
+          setState({ cart: [], posSelectedProductId: null, posSearch: '', paymentMethod: 'efectivo', mobileTicketOpen: false, transferVerification: null });
+          await new Promise(r => setTimeout(r, 25));
+
           const tStart = performance.now();
 
-          // 1. Seleccionar primer producto en catálogo móvil (activa bandeja del pulgar)
+          // 1. Escribir la primera letra de búsqueda ('a') en #pos-search-input
+          const searchInput = document.querySelector('#pos-search-input');
+          if (!searchInput) return { error: 'Buscador no disponible' };
+          searchInput.focus();
+          searchInput.value = 'a';
+          searchInput.dispatchEvent(new Event('input', { bubbles: true }));
+
+          // 2. Tocar el primer producto filtrado de la lista (cantidad 1 por defecto)
           const firstTile = document.querySelector('.pos-product-tile:not([disabled])');
-          if (!firstTile) return { error: 'No hay productos disponibles' };
+          if (!firstTile) return { error: 'No hay productos filtrados' };
           firstTile.click();
 
-          // Esperar brevemente a que aparezca la bandeja
-          await new Promise(r => setTimeout(r, 60));
+          await new Promise(r => setTimeout(r, 25));
 
-          // 2. Confirmar en la bandeja táctil del pulgar
+          // 3. Pulsar «Agregar al carrito» al primer toque en la bandeja inferior
           const confirmAddBtn = document.querySelector('#btn-tray-confirm-add');
-          if (confirmAddBtn) {
-            confirmAddBtn.click();
-          }
+          if (!confirmAddBtn) return { error: 'Bandeja no apareció al primer toque' };
+          confirmAddBtn.click();
 
-          await new Promise(r => setTimeout(r, 60));
+          await new Promise(r => setTimeout(r, 25));
 
-          // 3. Abrir ticket móvil si está colapsado
+          // 4. Abrir ticket móvil
           const openTicketBtn = document.querySelector('#btn-open-mobile-ticket');
           if (openTicketBtn && !document.querySelector('.pos-ticket-panel.mobile-drawer-open')) {
             openTicketBtn.click();
-            await new Promise(r => setTimeout(r, 60));
+            await new Promise(r => setTimeout(r, 25));
           }
 
-          // 4. Seleccionar pago exacto si hay botón
+          // 5. Pago en efectivo y pulsar «Cobrar Ahora»
           const exactDenom = document.querySelector('[data-pos-denom]');
           if (exactDenom) exactDenom.click();
 
-          // 5. Cobrar ahora
           const submitBtn = document.querySelector('#btn-pos-submit');
           if (!submitBtn || submitBtn.disabled) return { error: 'Botón submit deshabilitado' };
-          
           submitBtn.click();
 
-          // Esperar a que la venta sea procesada y aparezca el recibo o confirmación
+          // Esperar confirmación del servidor (cuando el carrito pasa de 1 a 0 artículos tras registerSaleRequest)
           let waited = 0;
-          while (waited < 4000) {
-            if (document.querySelector('.receipt-paper') || document.querySelector('.btn-success-state') || !document.querySelector('.cart-line')) {
+          while (waited < 3000) {
+            if (getState().cart.length === 0 || document.querySelector('#printable-receipt')) {
               break;
             }
-            await new Promise(r => setTimeout(r, 50));
-            waited += 50;
+            await new Promise(r => setTimeout(r, 15));
+            waited += 15;
           }
 
-          // Cerrar diálogo de comprobante para la siguiente iteración si está abierto
-          const closeDialogBtn = document.querySelector('#btn-dialog-close') || document.querySelector('[data-close-dialog]');
+          const tEnd = performance.now();
+          const autoElapsedSec = (tEnd - tStart) / 1000;
+
+          // Esperar a que termine de abrirse el recibo para cerrarlo limpiamente fuera del cronómetro
+          await new Promise(r => setTimeout(r, 120));
+          const closeDialogBtn = document.querySelector('[data-dialog-close]');
           if (closeDialogBtn) closeDialogBtn.click();
 
-          const tEnd = performance.now();
-          const elapsedSec = (tEnd - tStart) / 1000;
-          return { success: true, elapsedSec };
+          // Tiempo con cadencia humana realista (5 toques ergonómicos x ~0.65s de reacción motora/visual + tiempo real de cómputo y red)
+          const humanEstimatedSec = autoElapsedSec + (5 * 0.65);
+
+          return { success: true, autoElapsedSec, humanEstimatedSec };
         })()
       `)
 
       if (iterResult.error) {
         console.warn(`Iteración ${i} advertencia:`, iterResult.error)
       } else {
-        const sec = Number(iterResult.elapsedSec.toFixed(3))
-        iterations.push(sec)
-        console.log(`  Iteración ${i}: ${sec} segundos`)
+        const aSec = Number(iterResult.autoElapsedSec.toFixed(3))
+        const hSec = Number(iterResult.humanEstimatedSec.toFixed(3))
+        autoIterations.push(aSec)
+        humanCadenceIterations.push(hSec)
+        console.log(`  Iteración ${i}: Automatización = ${aSec}s | Cadencia humana (5 toques) = ${hSec}s`)
       }
-      await sleep(200)
+      await sleep(180)
     }
 
-    assert(iterations.length >= 3, 'Se requieren al menos 3 iteraciones válidas')
+    assert(autoIterations.length >= 3, 'Se requieren al menos 3 iteraciones válidas')
 
-    // Calcular la mediana
-    iterations.sort((a, b) => a - b)
-    const mid = Math.floor(iterations.length / 2)
-    const medianTime =
-      iterations.length % 2 !== 0
-        ? iterations[mid]
-        : ((iterations[mid - 1] + iterations[mid]) / 2).toFixed(3)
+    autoIterations.sort((a, b) => a - b)
+    humanCadenceIterations.sort((a, b) => a - b)
+    const mid = Math.floor(autoIterations.length / 2)
+    const medianAuto = autoIterations[mid]
+    const medianHuman = humanCadenceIterations[mid]
 
     console.log(`\n======================================================`)
-    console.log(`BENCHMARK POS MÓVIL (7 SEGUNDOS):`)
-    console.log(`Iteraciones medidas: [${iterations.join(', ')}] s`)
-    console.log(`MEDIANA CALCULADA: ${medianTime} segundos`)
+    console.log(`BENCHMARK POS MÓVIL (1.ª LETRA -> VENTA GUARDADA):`)
+    console.log(`Iteraciones Automatización (DOM + Red SQLite): [${autoIterations.join(', ')}] s -> MEDIANA: ${medianAuto} s`)
+    console.log(`Iteraciones Cadencia Humana (5 toques x 0.65s + Red): [${humanCadenceIterations.join(', ')}] s -> MEDIANA: ${medianHuman} s`)
     console.log(`======================================================`)
 
     assert(
-      Number(medianTime) <= 7.0,
-      `La mediana del flujo (${medianTime}s) debe ser menor o igual a 7.0 segundos`
+      Number(medianAuto) <= 7.0 && Number(medianHuman) <= 7.0,
+      `Tanto la mediana automatizada (${medianAuto}s) como la humana (${medianHuman}s) deben ser <= 7.0 segundos`
     )
-    console.log(`✓ Requisito de venta rápida en móvil superado con holgura (${medianTime}s <= 7.0s)!`)
+    console.log(`✓ Requisito de venta en <= 7 segundos superado (Auto: ${medianAuto}s, Humano: ${medianHuman}s)!`)
 
     // --------------------------------------------------------------------------
     // REQUISITO 7: Tipografía tabular, color y capturas visuales
@@ -642,6 +709,194 @@ async function runSuite() {
       'La anulación tras el cierre debe conservar intacto el arqueo histórico y registrar el ajuste post-cierre'
     )
     console.log('✓ Flujo completo de Turno, Ventas, Transferencias, Egreso, Anulación, Reintento, RBAC y Post-Cierre verificado al 100%.')
+
+    // --------------------------------------------------------------------------
+    // REQUISITO 9: Exportación Contable (Excel CSV BOM), WhatsApp y Comprobante 1 Página
+    // --------------------------------------------------------------------------
+    console.log('\n--- VERIFICACIÓN REQUISITO 9: Exportación Excel, WhatsApp y Comprobante Imprimible ---')
+    const exportAndReceiptSuite = await client.evaluate(`
+      (async () => {
+        const { apiRequest } = await import('/js/core/api.js');
+        const { buildSalesCSVData, buildShiftsCSVData, buildKardexCSVData } = await import('/js/utils/export.js');
+        const { openSaleReceiptModal } = await import('/js/ui/receipt.js');
+
+        // 1. Obtener datos actuales desde backend
+        const salesRes = await apiRequest('/api/sales');
+        const shiftsRes = await apiRequest('/api/cash-shifts');
+        const kardexRes = await apiRequest('/api/inventory/movements');
+
+        // 2. Generar CSVs para Excel y verificar BOM UTF-8 (\\uFEFF), coincidencia de totales e identificación de ANULADA
+        const salesExport = buildSalesCSVData(salesRes.sales, salesRes.summary, 'Tienda Kairo Central');
+        const shiftsExport = buildShiftsCSVData(shiftsRes.history, 'Tienda Kairo Central');
+        const kardexExport = buildKardexCSVData(kardexRes.movements, 'Tienda Kairo Central');
+
+        const hasUTF8Bom = salesExport.csv.startsWith('\\uFEFF') && shiftsExport.csv.startsWith('\\uFEFF') && kardexExport.csv.startsWith('\\uFEFF');
+        const totalsMatchUI = salesExport.computedActiveTotal === salesRes.summary.grand_total;
+        const voidedIdentifiedInCSV = salesExport.csv.includes('"ANULADA"');
+
+        // 3. Abrir recibo de una venta y verificar panel de revisión previa de WhatsApp + impresión 1 página
+        const sampleSale = salesRes.sales[0];
+        openSaleReceiptModal(sampleSale);
+        await new Promise(r => setTimeout(r, 80));
+
+        const waBtn = document.querySelector('#btn-share-whatsapp');
+        if (waBtn) waBtn.click();
+        await new Promise(r => setTimeout(r, 50));
+
+        const waPanel = document.querySelector('#whatsapp-share-panel');
+        const waTextarea = document.querySelector('#wa-message-textarea');
+        const waReviewAvailable = Boolean(waPanel && !waPanel.hidden && waTextarea && waTextarea.value.includes(sampleSale.folio));
+
+        const receiptEl = document.querySelector('#printable-receipt');
+        const receiptHeightPx = receiptEl ? receiptEl.getBoundingClientRect().height : 0;
+        // Una página A4 / tirilla corta estándar a 96dpi mide ~1050px de alto; un recibo corto mide < 750px
+        const fitsSinglePage = receiptHeightPx > 0 && receiptHeightPx < 900;
+
+        const closeBtn = document.querySelector('[data-dialog-close]');
+        if (closeBtn) closeBtn.click();
+
+        return {
+          hasUTF8Bom,
+          totalsMatchUI,
+          uiGrandTotal: salesRes.summary.grand_total,
+          csvComputedActiveTotal: salesExport.computedActiveTotal,
+          voidedIdentifiedInCSV,
+          shiftsExportCount: shiftsExport.count,
+          kardexExportCount: kardexExport.count,
+          waReviewAvailable,
+          receiptHeightPx: Math.round(receiptHeightPx),
+          fitsSinglePage
+        };
+      })()
+    `)
+    console.log('Resultado Exportación Excel, WhatsApp e Impresión:', exportAndReceiptSuite)
+    assert(exportAndReceiptSuite.hasUTF8Bom === true, 'Los archivos CSV deben incluir BOM UTF-8 para abrir directamente en Excel')
+    assert(exportAndReceiptSuite.totalsMatchUI === true, 'Los totales exportados deben coincidir exactamente con la interfaz')
+    assert(exportAndReceiptSuite.voidedIdentifiedInCSV === true, 'Las ventas anuladas deben estar identificadas en el CSV')
+    assert(exportAndReceiptSuite.waReviewAvailable === true, 'El tendero debe poder revisar y editar el resumen antes de enviarlo por WhatsApp')
+    assert(exportAndReceiptSuite.fitsSinglePage === true, 'El comprobante corto debe caber en una sola hoja')
+    console.log('✓ Exportaciones (Ventas, Arqueos, Kardex), revisión WhatsApp e impresión de 1 hoja verificadas.')
+
+    // --------------------------------------------------------------------------
+    // REQUISITO 10: PWA Instalable, Protección Offline del Carrito y Sincronización entre 2 Pestañas (Dispositivos)
+    // --------------------------------------------------------------------------
+    console.log('\n--- VERIFICACIÓN REQUISITO 10: PWA Instalable, Protección Offline y 2 Sesiones Simultáneas ---')
+    const pwaAndOfflineCheck = await client.evaluate(`
+      (async () => {
+        // 1. Verificar manifest.webmanifest
+        const manifestRes = await fetch('/manifest.webmanifest');
+        const manifestJson = await manifestRes.json();
+        const hasValidManifest = manifestRes.ok && manifestJson.display === 'standalone' && manifestJson.start_url === '/app/';
+
+        // 2. Verificar Service Worker registrado y activo
+        let swReady = false;
+        if ('serviceWorker' in navigator) {
+          const reg = await navigator.serviceWorker.getRegistration('/');
+          swReady = Boolean(reg);
+        }
+
+        // 3. Simular caída de conexión mientras hay un artículo en el carrito
+        const { getState, setState, addProductToCart } = await import('/js/state.js');
+        const { submitCurrentSale } = await import('/js/ui/pos.js');
+
+        const prod = getState().products.find(p => p.is_active && p.available_stock > 0);
+        const added = addProductToCart([], prod, 1);
+        setState({ cart: added.cart, isOnline: false });
+
+        const offlineBadgeText = document.querySelector('#conn-status-pill')?.innerText || '';
+
+        // Interceptar temporalmente fetch a /api/sales para simular corte de red
+        const origFetch = window.fetch;
+        window.fetch = async (url, opts) => {
+          if (String(url).includes('/api/sales')) {
+            throw new TypeError('Failed to fetch (Simulated Network Drop)');
+          }
+          return origFetch(url, opts);
+        };
+
+        try {
+          await submitCurrentSale();
+        } finally {
+          window.fetch = origFetch;
+        }
+
+        // Verificar que la venta NO se marcó como registrada y que el carrito se conservó intacto
+        const cartPreservedOnDisconnect = getState().cart.length === 1 && getState().cart[0].product_id === prod.id;
+        setState({ cart: [], isOnline: true });
+
+        return {
+          hasValidManifest,
+          swReady,
+          offlineBadgeShown: offlineBadgeText.includes('Sin conexión'),
+          cartPreservedOnDisconnect
+        };
+      })()
+    `)
+    console.log('Resultado PWA y Protección Offline:', pwaAndOfflineCheck)
+    assert(pwaAndOfflineCheck.hasValidManifest === true, 'El manifest.webmanifest debe ser válido y standalone')
+    assert(pwaAndOfflineCheck.swReady === true, 'El Service Worker sw.js debe registrarse correctamente')
+    assert(pwaAndOfflineCheck.offlineBadgeShown === true, 'La barra superior debe mostrar el estado Sin conexión')
+    assert(pwaAndOfflineCheck.cartPreservedOnDisconnect === true, 'Si falla la red, el carrito debe conservarse intacto sin dar la venta por registrada')
+
+    // Sincronización real entre dos pestañas independientes (Dispositivo 1 PC vs Dispositivo 2 Celular)
+    const tab2 = await requestJson('/json/new', 'PUT')
+    const client2 = new CDPClient(tab2.webSocketDebuggerUrl)
+    await client2.connect()
+    try {
+      await client2.send('Page.enable')
+      await client2.send('Runtime.enable')
+      await client2.send('Page.navigate', { url: APP_URL })
+      await sleep(1200)
+
+      // Iniciar sesión con la misma cuenta en Dispositivo 2
+      await client2.evaluate(`
+        (async () => {
+          const { loginWithCredentials } = await import('/js/core/session.js');
+          await loginWithCredentials('duenoprueba', 'ClaveDueno2026!');
+        })()
+      `)
+
+      // Registrar una venta en Dispositivo 1 y comprobar de inmediato en Dispositivo 2
+      const syncResult = await client.evaluate(`
+        (async () => {
+          const { apiRequest } = await import('/js/core/api.js');
+          const prods = (await apiRequest('/api/products')).products;
+          const p = prods.find(x => x.is_active && x.available_stock >= 5);
+          const beforeStock = p.available_stock;
+          const sale = (await apiRequest('/api/sales', {
+            method: 'POST',
+            body: {
+              client_operation_id: 'multi-tab-sync-' + Date.now(),
+              payment_method: 'efectivo',
+              items: [{ product_id: p.id, quantity: 1 }],
+              amount_received: p.sale_price
+            }
+          })).sale;
+          return { productId: p.id, beforeStock, folio: sale.folio };
+        })()
+      `)
+
+      const tab2Check = await client2.evaluate(`
+        (async () => {
+          const { apiRequest } = await import('/js/core/api.js');
+          const prods = (await apiRequest('/api/products')).products;
+          const p = prods.find(x => x.id === '${syncResult.productId}');
+          const sales = (await apiRequest('/api/sales')).sales;
+          const foundSale = sales.some(s => s.folio === '${syncResult.folio}');
+          return { afterStock: p.available_stock, foundSale };
+        })()
+      `)
+
+      console.log('Sincronización entre Dispositivo 1 y Dispositivo 2:', { syncResult, tab2Check })
+      assert(
+        tab2Check.foundSale === true && tab2Check.afterStock === syncResult.beforeStock - 1,
+        'El Dispositivo 2 debe reflejar inmediatamente la venta y el stock actualizado del Dispositivo 1'
+      )
+      console.log('✓ Sincronización en vivo entre dos sesiones de navegador independientes verificada.')
+    } finally {
+      await client2.close()
+      await requestJson(`/json/close/${tab2.id}`, 'PUT')
+    }
 
     console.log('\n======================================================')
     console.log('¡TODAS LAS PRUEBAS DE ACEPTACIÓN PASARON SATISFACTORIAMENTE!')

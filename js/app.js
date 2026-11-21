@@ -102,6 +102,21 @@ function handleLogout() {
   })
 }
 
+let deferredInstallPrompt = null
+
+export async function triggerPWAInstallPrompt() {
+  if (!deferredInstallPrompt) return false
+  try {
+    deferredInstallPrompt.prompt()
+    await deferredInstallPrompt.userChoice
+    deferredInstallPrompt = null
+    setState({ pwaInstallPromptAvailable: false })
+    return true
+  } catch {
+    return false
+  }
+}
+
 async function bootstrap() {
   initTheme()
   const ui = getUISettingsSync()
@@ -110,6 +125,31 @@ async function bootstrap() {
       'data-density',
       ui.compactDensity ? 'compact' : 'comfortable'
     )
+  }
+
+  if (typeof window !== 'undefined') {
+    window.addEventListener('online', () => {
+      setState({ isOnline: true })
+      showToast('ok', 'Conexión a internet restablecida. Ya puedes registrar ventas con el servidor.')
+    })
+    window.addEventListener('offline', () => {
+      setState({ isOnline: false })
+      showToast(
+        'error',
+        'Sin conexión a internet. Tu carrito se conserva intacto; las ventas requieren confirmación del servidor.'
+      )
+    })
+    window.addEventListener('beforeinstallprompt', (e) => {
+      e.preventDefault()
+      deferredInstallPrompt = e
+      setState({ pwaInstallPromptAvailable: true })
+    })
+
+    if ('serviceWorker' in navigator) {
+      navigator.serviceWorker.register('/sw.js', { scope: '/' }).catch(() => {
+        navigator.serviceWorker.register('../sw.js').catch(() => {})
+      })
+    }
   }
 
   const root = document.getElementById('app')
@@ -134,6 +174,7 @@ async function bootstrap() {
     setState(
       {
         booting: false,
+        backendConnected: Boolean(status.backend_connected),
         initialized: Boolean(status.initialized),
         storeProfile: status.store_profile || null,
         user: modeParam === 'login' ? null : status.user || null,

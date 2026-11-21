@@ -231,6 +231,25 @@ function initLandingPage() {
     return
   }
 
+  // Detectar si esta URL sirve el servidor compartido o la demo estática local (ej. GitHub Pages)
+  fetch('./api/auth/status')
+    .then((r) => {
+      if (!r.ok) throw new Error('no backend')
+      return r.json()
+    })
+    .then((data) => {
+      const badgeEl = document.querySelector('.lp-pill-badge span:last-child')
+      if (badgeEl && data && typeof data.initialized === 'boolean') {
+        badgeEl.textContent = 'Servidor Compartido En Línea · POS · Inventario FEFO'
+      }
+    })
+    .catch(() => {
+      const badgeEl = document.querySelector('.lp-pill-badge span:last-child')
+      if (badgeEl) {
+        badgeEl.textContent = 'MODO DEMO LOCAL (GitHub Pages · Sin Servidor Compartido)'
+      }
+    })
+
   document.getElementById('lp-theme-toggle')?.addEventListener('click', () => {
     toggleTheme()
     updateThemeButtonIcon()
