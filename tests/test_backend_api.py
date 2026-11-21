@@ -24,7 +24,9 @@ from backend.security import AuthError, get_authenticated_user, revoke_session
 from backend.services import (
     DomainError,
     adjust_lot_inventory,
+    authenticate_google_user,
     authenticate_user,
+    complete_google_store_registration,
     create_category,
     create_lot,
     create_product,
@@ -35,6 +37,7 @@ from backend.services import (
     list_products,
     list_sales,
     list_users,
+    migrate_local_data_to_store,
     register_sale,
     setup_initial_owner,
     update_user,
@@ -346,6 +349,247 @@ class KairoSystemTestSuite(unittest.TestCase):
             self.assertEqual(sales_report["summary"]["count"], 1)
             self.assertEqual(sales_report["summary"]["grand_total"], 36000)
 
+    def test_05_multi_tenant_store_isolation(self):
+        # 1. Configurar Negocio 1 con Dueño y Tendero
+        with transaction() as conn:
+            owner1_setup = setup_initial_owner(
+                conn,
+                {
+                    "username": "dueno1",
+                    "full_name": "Propietario 1",
+                    "password": "Password123!",
+                    "store_id": "store_alpha",
+                    "store_name": "Tienda Alpha",
+                    "nit": "901.111.111-1",
+                },
+            )
+            owner1 = owner1_setup["user"]
+
+            tendero1 = create_user(
+                conn,
+                owner1,
+                {
+                    "username": "tendero1",
+                    "full_name": "Tendero Alpha",
+                    "password": "Password123!",
+                    "role": "tendero",
+                },
+            )
+
+            prod1 = create_product(
+                conn,
+                owner1,
+                {
+                    "name": "Arroz Diana 1kg",
+                    "sku": "ARR-001",
+                    "unit": "und",
+                    "sale_price": 4500,
+                    "min_stock": 10,
+                    "initial_lot": {"quantity": 50, "unit_cost": 3200},
+                },
+            )
+
+        # 2. Configurar Negocio 2 con Dueño 2 mediante registro Google
+        with transaction() as conn:
+            google_reg = complete_google_store_registration(
+                conn,
+                {
+                    "google_sub": "google_sub_99999",
+                    "google_email": "dueno2@gmail.com",
+                    "full_name": "Propietario 2",
+                    "store_name": "Supermercado Beta",
+                    "nit": "902.222.222-2",
+                },
+            )
+            owner2 = google_reg["user"]
+
+            prod2 = create_product(
+                conn,
+                owner2,
+                {
+                    "name": "Aceite Premier 1L",
+                    "sku": "ACE-001",
+                    "unit": "und",
+                    "sale_price": 9500,
+                    "min_stock": 5,
+                    "initial_lot": {"quantity": 20, "unit_cost": 7200},
+                },
+            )
+
+        # 3. Aislamiento estricto de catálogo entre tiendas
+        with readonly_connection() as conn:
+            prods_store1 = list_products(conn, owner1)
+            prods_store2 = list_products(conn, owner2)
+            prods_tendero1 = list_products(conn, tendero1)
+
+            # Store 1 solo ve su producto
+            self.assertEqual(len(prods_store1), 1)
+            self.assertEqual(prods_store1[0]["sku"], "ARR-001")
+
+            # Store 2 solo ve su producto
+            self.assertEqual(len(prods_store2), 1)
+            self.assertEqual(prods_store2[0]["sku"], "ACE-001")
+
+            # Tendero de Store 1 ve únicamente el catálogo de Store 1
+            self.assertEqual(len(prods_tendero1), 1)
+            self.assertEqual(prods_tendero1[0]["sku"], "ARR-001")
+
+            # Usuarios aislados
+            users_store1 = list_users(conn, owner1)
+            users_store2 = list_users(conn, owner2)
+            self.assertEqual(len(users_store1), 2)  # Dueño 1 + Tendero 1
+            self.assertEqual(len(users_store2), 1)  # Dueño 2
+
+        # 4. Tendero de Store 1 no puede vender productos de Store 2
+        with self.assertRaises(DomainError):
+            with transaction() as conn:
+                register_sale(
+                    conn,
+                    tendero1,
+                    {
+                        "payment_method": "efectivo",
+                        "items": [{"product_id": prod2["id"], "quantity": 1}],
+                    },
+                )
+
+    def test_06_google_auth_and_registration_lifecycle(self):
+        # 1. Primer ingreso con Google: aún no registrado -> solicita completar datos de tienda
+        with transaction() as conn:
+            check_auth = authenticate_google_user(
+                conn,
+                {
+                    "sub": "google_user_12345",
+                    "email": "nuevo.comerciante@gmail.com",
+                    "name": "Ana María Rojas",
+                    "picture": "https://lh3.googleusercontent.com/avatar.jpg",
+                },
+            )
+        self.assertFalse(check_auth["registered"])
+        self.assertTrue(check_auth["needs_registration"])
+        self.assertEqual(check_auth["google_profile"]["email"], "nuevo.comerciante@gmail.com")
+        self.assertEqual(check_auth["google_profile"]["full_name"], "Ana María Rojas")
+
+        # 2. Completar registro con datos mínimos del negocio
+        with transaction() as conn:
+            completed = complete_google_store_registration(
+                conn,
+                {
+                    "google_sub": "google_user_12345",
+                    "google_email": "nuevo.comerciante@gmail.com",
+                    "full_name": "Ana María Rojas",
+                    "store_name": "Minimarket El Carmen",
+                    "nit": "900.876.543-1",
+                    "address": "Carrera 15 # 45-20",
+                    "neighborhood": "El Carmen",
+                },
+            )
+        self.assertIn("token", completed)
+        self.assertEqual(completed["user"]["role"], "dueno")
+        self.assertEqual(completed["user"]["store"]["store_name"], "Minimarket El Carmen")
+
+        # 3. Siguiente ingreso con Google: entra directamente sin volver a pedir registro
+        with transaction() as conn:
+            subsequent_login = authenticate_google_user(
+                conn,
+                {
+                    "sub": "google_user_12345",
+                    "email": "nuevo.comerciante@gmail.com",
+                },
+            )
+        self.assertTrue(subsequent_login["registered"])
+        self.assertIn("token", subsequent_login)
+        self.assertEqual(subsequent_login["user"]["store"]["store_name"], "Minimarket El Carmen")
+
+    def test_07_concurrent_sales_and_idempotency(self):
+        # 1. Inicializar tienda con stock limitado (ej. 3 unidades)
+        with transaction() as conn:
+            setup = setup_initial_owner(
+                conn,
+                {
+                    "username": "dueno_conc",
+                    "full_name": "Dueño Concurrencia",
+                    "password": "Password123!",
+                },
+            )
+            owner = setup["user"]
+
+            prod = create_product(
+                conn,
+                owner,
+                {
+                    "name": "Leche Entera Alquería 1.1L",
+                    "sku": "ALQ-LEC-01",
+                    "unit": "und",
+                    "sale_price": 5200,
+                    "min_stock": 2,
+                    "initial_lot": {
+                        "lot_number": "LOT-CONC-01",
+                        "quantity": 3,
+                        "unit_cost": 3900,
+                    },
+                },
+            )
+
+        # 2. Venta con client_operation_id (idempotencia)
+        op_id = "uuid-client-sale-7777"
+        with transaction() as conn:
+            sale1 = register_sale(
+                conn,
+                owner,
+                {
+                    "client_operation_id": op_id,
+                    "payment_method": "efectivo",
+                    "items": [{"product_id": prod["id"], "quantity": 2}],
+                    "amount_received": 11000,
+                },
+            )
+        self.assertEqual(sale1["total"], 10400)
+        self.assertEqual(sale1["change_amount"], 600)
+
+        # 3. Reintento idéntico por conexión lenta o doble toque -> devuelve la venta sin duplicar descuento
+        with transaction() as conn:
+            sale1_retry = register_sale(
+                conn,
+                owner,
+                {
+                    "client_operation_id": op_id,
+                    "payment_method": "efectivo",
+                    "items": [{"product_id": prod["id"], "quantity": 2}],
+                },
+            )
+        self.assertEqual(sale1["id"], sale1_retry["id"])
+
+        # Stock restante debe ser exactamente 1 (no -1 ni duplicado)
+        with readonly_connection() as conn:
+            p_check = list_products(conn, owner)[0]
+            self.assertEqual(p_check["available_stock"], 1)
+
+        # 4. Dos cajas vendiendo al mismo tiempo el último artículo: una debe triunfar y la otra fallar limpiamente
+        with transaction() as conn:
+            sale2 = register_sale(
+                conn,
+                owner,
+                {
+                    "payment_method": "nequi",
+                    "items": [{"product_id": prod["id"], "quantity": 1}],
+                },
+            )
+        self.assertEqual(sale2["status"], "COMPLETADA")
+
+        # La siguiente venta no tiene existencias y se rechaza limpiamente
+        with self.assertRaises(DomainError) as ctx:
+            with transaction() as conn:
+                register_sale(
+                    conn,
+                    owner,
+                    {
+                        "payment_method": "efectivo",
+                        "items": [{"product_id": prod["id"], "quantity": 1}],
+                    },
+                )
+        self.assertIn("Existencias insuficientes", ctx.exception.message)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
+

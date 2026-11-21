@@ -3540,3 +3540,198 @@ select[aria-invalid="true"] {
   }
 }
 
+/* ==========================================================================
+   Mascota Kairo & Recordatorio Contextual Discreto
+   ========================================================================== */
+.kairo-mascot {
+  display: inline-block;
+  vertical-align: middle;
+  flex-shrink: 0;
+  transition: transform 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.kairo-mascot:hover {
+  transform: translateY(-1px) scale(1.02);
+}
+
+.kairo-reminder-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 14px;
+  margin: 6px 14px 10px 14px;
+  border-radius: var(--radius-sm);
+  background-color: var(--bg-surface);
+  border: 1px solid var(--border-default);
+  box-shadow: var(--shadow-subtle);
+  animation: kairoFadeSlideIn 0.24s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.kairo-reminder-bar.reminder-warning {
+  border-left: 3.5px solid var(--warning);
+  background: linear-gradient(90deg, var(--warning-bg) 0%, var(--bg-surface) 40%);
+}
+
+.kairo-reminder-bar.reminder-info {
+  border-left: 3.5px solid var(--accent);
+  background: linear-gradient(90deg, var(--accent-subtle) 0%, var(--bg-surface) 40%);
+}
+
+.kairo-reminder-lead {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  flex: 1;
+}
+
+.kairo-reminder-content {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.kairo-reminder-title {
+  font-size: var(--text-xs);
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--text-secondary);
+}
+
+.kairo-reminder-text {
+  font-size: var(--text-sm);
+  color: var(--text-primary);
+  line-height: 1.35;
+  white-space: normal;
+  word-break: break-word;
+}
+
+.kairo-reminder-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.kairo-dismiss-btn {
+  min-width: 28px;
+  min-height: 28px;
+  width: 28px;
+  height: 28px;
+  border-radius: var(--radius-xs);
+  color: var(--text-muted);
+}
+
+.kairo-dismiss-btn:hover {
+  color: var(--text-primary);
+  background-color: var(--bg-subtle);
+}
+
+/* Kairo en Tutorial Interactivo */
+.tour-mascot-row {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  margin-bottom: 12px;
+}
+
+.tour-mascot-avatar {
+  flex-shrink: 0;
+  padding: 8px;
+  background-color: var(--bg-subtle);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-md);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.tour-mascot-intro {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.tour-mascot-label {
+  font-size: var(--text-xs);
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--accent-text);
+}
+
+/* ==========================================================================
+   Esqueletos de Carga Explícitos (Skeleton States)
+   ========================================================================== */
+@keyframes kairo-shimmer {
+  0% {
+    background-position: -200% 0;
+  }
+  100% {
+    background-position: 200% 0;
+  }
+}
+
+.skeleton-shimmer {
+  background: linear-gradient(
+    90deg,
+    var(--bg-subtle) 25%,
+    var(--bg-hover) 50%,
+    var(--bg-subtle) 75%
+  );
+  background-size: 200% 100%;
+  animation: kairo-shimmer 1.5s infinite ease-in-out;
+  border-radius: var(--radius-xs);
+}
+
+.skeleton-line {
+  height: 12px;
+  margin: 4px 0;
+  border-radius: var(--radius-xs);
+}
+
+.skeleton-box {
+  width: 100%;
+  height: 48px;
+  border-radius: var(--radius-sm);
+}
+
+.skeleton-tile {
+  min-height: 90px;
+  padding: 12px;
+  border-radius: var(--radius-sm);
+  background-color: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+}
+
+/* Tipografía tabular para precisión numérica en mostrador */
+.num,
+.tabular-nums,
+.pos-tray-qty-val,
+.cart-line-subtotal,
+.ticket-summary,
+.data-table td.num,
+.receipt-total,
+.receipt-line-price {
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: "tnum" 1;
+}
+
+@keyframes kairoFadeSlideIn {
+  from {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+

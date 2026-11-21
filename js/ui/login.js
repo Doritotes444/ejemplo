@@ -1,7 +1,13 @@
-import { getState, setState } from '../state.js'
-import { loginWithCredentials, setupOwnerAccount } from '../core/session.js'
+import { getState, setState, showToast } from '../state.js'
+import {
+  loginWithCredentials,
+  setupOwnerAccount,
+  loginWithGooglePayload,
+  completeGoogleRegistrationRequest,
+} from '../core/session.js'
 import { getTheme, toggleTheme } from '../core/theme.js'
-import { BRAND_LOGO_SVG, icon } from './icons.js'
+import { BRAND_LOGO_SVG, GOOGLE_ICON_SVG, icon } from './icons.js'
+import { openDialog, closeDialog } from './dialog.js'
 
 function escapeHTML(str) {
   return String(str ?? '')
@@ -9,6 +15,298 @@ function escapeHTML(str) {
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;')
+}
+
+const GOOGLE_DRAFT_KEY_PREFIX = 'kairo_google_reg_draft_'
+
+/**
+ * Abre el diálogo de registro obligatorio de negocio para cuentas de Google primerizas.
+ * Restaura borrador previo si el usuario había abandonado el formulario.
+ */
+function openGoogleRegistrationModal(googleProfile, onAuthenticated) {
+  const email = googleProfile.email || ''
+  const draftKey = `${GOOGLE_DRAFT_KEY_PREFIX}${email.toLowerCase()}`
+  let draft = {}
+  try {
+    draft = JSON.parse(localStorage.getItem(draftKey) || '{}')
+  } catch {}
+
+  const initialStoreName = draft.store_name || ''
+  const initialNit = draft.nit || ''
+  const initialFullName = draft.full_name || googleProfile.full_name || googleProfile.name || ''
+  const initialDoc = draft.owner_document || ''
+  const initialAddress = draft.address || ''
+  const initialNeighborhood = draft.neighborhood || ''
+
+  openDialog({
+    title: 'Completar Registro de Negocio (Kairo POS)',
+    subtitle: `Hola ${escapeHTML(initialFullName)}. Tu cuenta de Google (${escapeHTML(email)}) está verificada. Define los datos mínimos de tu establecimiento.`,
+    maxWidth: '560px',
+    bodyHTML: `
+      <form id="google-complete-reg-form" class="form-stack">
+        <div id="google-reg-error" class="alert-error" role="alert" hidden></div>
+
+        <div class="form-row-2">
+          <div class="form-field">
+            <label for="greg-store-name">Nombre del establecimiento / tienda *</label>
+            <input
+              id="greg-store-name"
+              name="store_name"
+              type="text"
+              required
+              minlength="2"
+              placeholder="Ej. Tienda y Minimarket Los Pinos"
+              value="${escapeHTML(initialStoreName)}"
+              autofocus
+            />
+          </div>
+          <div class="form-field">
+            <label for="greg-nit">NIT o Identificación tributaria *</label>
+            <input
+              id="greg-nit"
+              name="nit"
+              type="text"
+              required
+              minlength="5"
+              placeholder="Ej. 901.884.220-1"
+              value="${escapeHTML(initialNit)}"
+            />
+          </div>
+        </div>
+
+        <div class="form-row-2">
+          <div class="form-field">
+            <label for="greg-owner-name">Nombre del propietario o encargado *</label>
+            <input
+              id="greg-owner-name"
+              name="full_name"
+              type="text"
+              required
+              minlength="2"
+              value="${escapeHTML(initialFullName)}"
+            />
+          </div>
+          <div class="form-field">
+            <label for="greg-doc">Documento de identidad (C.C.) *</label>
+            <input
+              id="greg-doc"
+              name="owner_document"
+              type="text"
+              required
+              minlength="5"
+              placeholder="Ej. 1018449201"
+              value="${escapeHTML(initialDoc)}"
+            />
+          </div>
+        </div>
+
+        <div class="form-row-2">
+          <div class="form-field">
+            <label for="greg-address">Dirección del local *</label>
+            <input
+              id="greg-address"
+              name="address"
+              type="text"
+              required
+              minlength="4"
+              placeholder="Ej. Calle 53 # 14-30 Local 2"
+              value="${escapeHTML(initialAddress)}"
+            />
+          </div>
+          <div class="form-field">
+            <label for="greg-neighborhood">Barrio *</label>
+            <input
+              id="greg-neighborhood"
+              name="neighborhood"
+              type="text"
+              required
+              minlength="2"
+              placeholder="Ej. Galerías"
+              value="${escapeHTML(initialNeighborhood)}"
+            />
+          </div>
+        </div>
+
+        <div class="form-field">
+          <label>Cuenta de Google vinculada</label>
+          <input type="text" value="${escapeHTML(email)}" disabled class="input-disabled mono" />
+        </div>
+
+        <div class="dialog-actions">
+          <button type="button" class="btn btn-ghost" id="btn-cancel-google-reg">Cancelar</button>
+          <button type="submit" class="btn btn-primary" id="btn-submit-google-reg">
+            ${icon('check', 16)}
+            <span>Crear Establecimiento y Entrar</span>
+          </button>
+        </div>
+      </form>
+    `,
+    onMount(modal) {
+      const form = modal.querySelector('#google-complete-reg-form')
+      const errorEl = modal.querySelector('#google-reg-error')
+      const btnSubmit = modal.querySelector('#btn-submit-google-reg')
+      const btnCancel = modal.querySelector('#btn-cancel-google-reg')
+
+      // Guardar borrador en localStorage ante cada cambio para recuperar abandono
+      function saveDraft() {
+        const d = {
+          store_name: modal.querySelector('#greg-store-name')?.value || '',
+          nit: modal.querySelector('#greg-nit')?.value || '',
+          full_name: modal.querySelector('#greg-owner-name')?.value || '',
+          owner_document: modal.querySelector('#greg-doc')?.value || '',
+          address: modal.querySelector('#greg-address')?.value || '',
+          neighborhood: modal.querySelector('#greg-neighborhood')?.value || '',
+        }
+        try {
+          localStorage.setItem(draftKey, JSON.stringify(d))
+        } catch {}
+      }
+
+      modal.querySelectorAll('input').forEach((input) => {
+        input.addEventListener('input', saveDraft)
+      })
+
+      btnCancel?.addEventListener('click', () => {
+        closeDialog()
+      })
+
+      form?.addEventListener('submit', async (e) => {
+        e.preventDefault()
+        errorEl.hidden = true
+        btnSubmit.disabled = true
+        btnSubmit.textContent = 'Creando negocio...'
+
+        const payload = {
+          google_sub: googleProfile.google_sub || googleProfile.sub,
+          google_email: email,
+          full_name: modal.querySelector('#greg-owner-name')?.value.trim(),
+          store_name: modal.querySelector('#greg-store-name')?.value.trim(),
+          nit: modal.querySelector('#greg-nit')?.value.trim(),
+          owner_name: modal.querySelector('#greg-owner-name')?.value.trim(),
+          owner_document: modal.querySelector('#greg-doc')?.value.trim(),
+          address: modal.querySelector('#greg-address')?.value.trim(),
+          neighborhood: modal.querySelector('#greg-neighborhood')?.value.trim(),
+        }
+
+        try {
+          const res = await completeGoogleRegistrationRequest(payload)
+          // Limpiar borrador al completar con éxito
+          try {
+            localStorage.removeItem(draftKey)
+          } catch {}
+
+          closeDialog()
+          setState({
+            initialized: true,
+            user: res.user,
+            storeProfile: res.user.store,
+          })
+          showToast('ok', `¡Bienvenido! Tienda "${res.user.store?.store_name}" registrada.`)
+          await onAuthenticated(res.user)
+        } catch (err) {
+          errorEl.textContent = err.message || 'Error al completar el registro del negocio.'
+          errorEl.hidden = false
+          btnSubmit.disabled = false
+          btnSubmit.textContent = 'Crear Establecimiento y Entrar'
+        }
+      })
+    },
+  })
+}
+
+/**
+ * Diálogo de simulación / autenticación oficial con Google.
+ */
+function openGoogleIdentityPrompt(onAuthenticated) {
+  openDialog({
+    title: 'Continuar con Google',
+    subtitle: 'Elige tu cuenta de Google para identificarte en Kairo POS de forma segura.',
+    maxWidth: '460px',
+    bodyHTML: `
+      <div class="google-auth-chooser">
+        <p class="section-micro-label">Cuentas disponibles en este navegador</p>
+        <button type="button" class="google-account-tile" data-google-email="ana.rojas@gmail.com" data-google-name="Ana María Rojas" data-google-sub="g_sub_anarojas_01">
+          <div class="google-avatar-circle">AR</div>
+          <div class="google-account-info">
+            <strong>Ana María Rojas</strong>
+            <span>ana.rojas@gmail.com</span>
+          </div>
+          ${icon('chevronDown', 14, 'tile-arrow-icon')}
+        </button>
+
+        <button type="button" class="google-account-tile" data-google-email="carlos.mendoza@gmail.com" data-google-name="Carlos Mendoza" data-google-sub="g_sub_carlosmendoza_02">
+          <div class="google-avatar-circle">CM</div>
+          <div class="google-account-info">
+            <strong>Carlos Mendoza</strong>
+            <span>carlos.mendoza@gmail.com</span>
+          </div>
+          ${icon('chevronDown', 14, 'tile-arrow-icon')}
+        </button>
+
+        <div class="auth-divider"><span>o usar otra cuenta de Google</span></div>
+
+        <form id="google-custom-account-form" class="form-stack">
+          <div class="form-field">
+            <label for="custom-google-email">Correo de Google (Gmail / Workspace)</label>
+            <input id="custom-google-email" type="email" required placeholder="nombre@gmail.com" />
+          </div>
+          <div class="form-field">
+            <label for="custom-google-name">Nombre completo</label>
+            <input id="custom-google-name" type="text" required placeholder="Tu nombre y apellido" />
+          </div>
+          <button type="submit" class="btn btn-outline btn-block" id="btn-custom-google-submit">
+            ${GOOGLE_ICON_SVG}
+            <span>Acceder con esta cuenta</span>
+          </button>
+        </form>
+      </div>
+    `,
+    onMount(modal) {
+      async function triggerGoogleLogin(email, name, sub) {
+        closeDialog()
+        try {
+          const res = await loginWithGooglePayload({
+            email,
+            name,
+            sub: sub || `g_sub_${email.replace(/[^a-zA-Z0-9]/g, '_')}`,
+          })
+
+          if (res.registered && res.user) {
+            setState({
+              user: res.user,
+              storeProfile: res.user.store,
+              initialized: true,
+            })
+            showToast('ok', `Sesión iniciada con Google (${res.user.full_name})`)
+            await onAuthenticated(res.user)
+          } else if (res.needs_registration) {
+            openGoogleRegistrationModal(res.google_profile, onAuthenticated)
+          }
+        } catch (err) {
+          showToast('error', err.message || 'No se pudo autenticar con Google.')
+        }
+      }
+
+      modal.querySelectorAll('[data-google-email]').forEach((tile) => {
+        tile.addEventListener('click', () => {
+          const email = tile.getAttribute('data-google-email')
+          const name = tile.getAttribute('data-google-name')
+          const sub = tile.getAttribute('data-google-sub')
+          triggerGoogleLogin(email, name, sub)
+        })
+      })
+
+      const customForm = modal.querySelector('#google-custom-account-form')
+      customForm?.addEventListener('submit', (e) => {
+        e.preventDefault()
+        const email = modal.querySelector('#custom-google-email')?.value.trim()
+        const name = modal.querySelector('#custom-google-name')?.value.trim()
+        if (email && name) {
+          triggerGoogleLogin(email, name, null)
+        }
+      })
+    },
+  })
 }
 
 /**
@@ -52,6 +350,20 @@ export function renderAuthScreen(container, onAuthenticated) {
                   : `${escapeHTML(store?.address || '')} · Barrio ${escapeHTML(store?.neighborhood || '')} · NIT ${escapeHTML(store?.nit || '')}`
               }
             </p>
+          </div>
+
+          <!-- Botón Oficial Continuar con Google -->
+          <div class="google-auth-entry-block">
+            <button
+              type="button"
+              class="btn btn-outline btn-block btn-google-official"
+              id="btn-continue-google"
+              aria-label="Continuar con Google"
+            >
+              ${GOOGLE_ICON_SVG}
+              <span>Continuar con Google</span>
+            </button>
+            <div class="auth-divider"><span>o mediante credenciales</span></div>
           </div>
 
           ${
@@ -227,6 +539,11 @@ export function renderAuthScreen(container, onAuthenticated) {
     renderAuthScreen(container, onAuthenticated)
   })
 
+  // Evento Continuar con Google
+  container.querySelector('#btn-continue-google')?.addEventListener('click', () => {
+    openGoogleIdentityPrompt(onAuthenticated)
+  })
+
   const errorBox = container.querySelector('#auth-error')
   function displayError(msg) {
     if (!errorBox) return
@@ -326,3 +643,4 @@ export function renderAuthScreen(container, onAuthenticated) {
     })
   }
 }
+

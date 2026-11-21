@@ -637,9 +637,24 @@ export function renderAppShell(root, { onAuthenticated, onLogout, refreshAll }) 
     })
   })
 
-  root.querySelector('#btn-close-toast')?.addEventListener('click', () => {
-    dismissToast()
-  })
+  const btnCloseToast = root.querySelector('#btn-close-toast')
+  if (btnCloseToast) {
+    let dismissed = false
+    const handleDismissToast = (e) => {
+      if (dismissed) return
+      dismissed = true
+      e?.preventDefault()
+      e?.stopPropagation()
+      dismissToast()
+    }
+    btnCloseToast.addEventListener('pointerdown', handleDismissToast)
+    btnCloseToast.addEventListener('click', handleDismissToast)
+    btnCloseToast.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' || e.key === ' ' || e.key === 'Escape') {
+        handleDismissToast(e)
+      }
+    })
+  }
 
 
   if (owner) {

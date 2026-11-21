@@ -12,6 +12,7 @@ import { getState, setState, addProductToCart, showToast } from '../state.js'
 import { isOwner } from '../core/permissions.js'
 import { openProductFormModal } from './lots.js'
 import { icon } from './icons.js'
+import { getKairoMascotSVG } from './mascot.js'
 
 function escapeHTML(str) {
   return String(str ?? '')
@@ -94,7 +95,15 @@ export function renderInteractiveTourHTML(st) {
         </header>
 
         <div class="tour-dialog-body">
-          <h2 class="tour-dialog-title" id="tour-dialog-title">${escapeHTML(currentMeta.title)}</h2>
+          <div class="tour-mascot-row">
+            <div class="tour-mascot-avatar">
+              ${getKairoMascotSVG('welcome', 52)}
+            </div>
+            <div class="tour-mascot-intro">
+              <span class="tour-mascot-label">Kairo · Guía de Operación</span>
+              <h2 class="tour-dialog-title" id="tour-dialog-title">${escapeHTML(currentMeta.title)}</h2>
+            </div>
+          </div>
           <p class="tour-dialog-summary">${escapeHTML(currentMeta.summary)}</p>
           <div class="tour-dialog-box">
             <p class="tour-dialog-explanation">${escapeHTML(currentMeta.explanation)}</p>

@@ -1,3 +1,5 @@
+@import url('https://fonts.googleapis.com/css2?family=Hedvig+Letters+Sans&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap');
+
 /**
  * css/theme.css — Sistema Visual Propio y Tokens Semánticos (Kairo POS)
  * Paleta deliberada para mostrador diurno (claro) y operación nocturna (oscuro)
@@ -9,7 +11,8 @@ html[data-theme="light"] {
   color-scheme: light;
 
   /* Tipografía */
-  --font-sans: "Inter", "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  --font-sans: "Plus Jakarta Sans", "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  --font-sans-alt: "Hedvig Letters Sans", sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
 
   /* Escala tipográfica corta (5 niveles) */

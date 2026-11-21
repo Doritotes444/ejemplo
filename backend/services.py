@@ -90,12 +90,35 @@ def setup_initial_owner(conn, payload: Dict[str, Any], ip: str = "", ua: str = "
     now = now_iso()
     pwd_hash = hash_password(password)
 
+    store_id = str(payload.get("store_id") or "main_store").strip()
+    store_name = str(payload.get("store_name") or "Tienda Kairo Central").strip()
+    nit = str(payload.get("nit") or "900.123.456-7").strip()
+
+    # Asegurar registro de tienda
     conn.execute(
         """
-        INSERT INTO users (id, username, full_name, password_hash, role_code, is_active, created_at, updated_at)
-        VALUES (?, ?, ?, ?, ?, 1, ?, ?)
+        INSERT OR IGNORE INTO stores (id, store_name, nit, owner_name, owner_document, address, neighborhood, created_at, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
         """,
-        (user_id, username, full_name, pwd_hash, ROLE_DUENO, now, now),
+        (
+            store_id,
+            store_name,
+            nit,
+            full_name,
+            str(payload.get("owner_document") or ""),
+            str(payload.get("address") or ""),
+            str(payload.get("neighborhood") or ""),
+            now,
+            now,
+        ),
+    )
+
+    conn.execute(
+        """
+        INSERT INTO users (id, store_id, username, full_name, password_hash, role_code, is_active, created_at, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?)
+        """,
+        (user_id, store_id, username, full_name, pwd_hash, ROLE_DUENO, now, now),
     )
 
     # Crear categorías base limpias (sin datos ficticios engañosos, solo clasificación estándar)
@@ -108,8 +131,8 @@ def setup_initial_owner(conn, payload: Dict[str, Any], ip: str = "", ua: str = "
     ]
     for cid, cname, cdesc in default_categories:
         conn.execute(
-            "INSERT OR IGNORE INTO categories (id, name, description, is_active, created_at) VALUES (?, ?, ?, 1, ?)",
-            (cid, cname, cdesc, now),
+            "INSERT OR IGNORE INTO categories (id, store_id, name, description, is_active, created_at) VALUES (?, ?, ?, ?, 1, ?)",
+            (cid, store_id, cname, cdesc, now),
         )
 
     raw_token = create_session(conn, user_id, ip, ua)
@@ -117,11 +140,17 @@ def setup_initial_owner(conn, payload: Dict[str, Any], ip: str = "", ua: str = "
         "token": raw_token,
         "user": {
             "id": user_id,
+            "store_id": store_id,
             "username": username,
             "full_name": full_name,
             "role": ROLE_DUENO,
             "role_name": "Dueño",
             "is_active": True,
+            "store": {
+                "id": store_id,
+                "store_name": store_name,
+                "nit": nit,
+            },
         },
     }
 
@@ -133,9 +162,12 @@ def authenticate_user(conn, username: str, password: str, ip: str = "", ua: str 
 
     row = conn.execute(
         """
-        SELECT u.*, r.name AS role_name
+        SELECT u.*, r.name AS role_name,
+               st.store_name, st.nit AS store_nit, st.owner_name AS store_owner_name,
+               st.address AS store_address, st.neighborhood AS store_neighborhood
         FROM users u
         JOIN roles r ON r.code = u.role_code
+        LEFT JOIN stores st ON st.id = u.store_id
         WHERE u.username = ?
         """,
         (clean_user,),
@@ -152,26 +184,37 @@ def authenticate_user(conn, username: str, password: str, ip: str = "", ua: str 
         "token": raw_token,
         "user": {
             "id": row["id"],
+            "store_id": row["store_id"] or "main_store",
             "username": row["username"],
             "full_name": row["full_name"],
             "role": row["role_code"],
             "role_name": row["role_name"],
             "is_active": bool(row["is_active"]),
+            "google_sub": row["google_sub"],
+            "google_email": row["google_email"],
+            "store": {
+                "id": row["store_id"],
+                "store_name": row["store_name"] or "Tienda Kairo",
+                "nit": row["store_nit"] or "",
+            } if row["store_id"] else None,
         },
     }
 
 
 def list_users(conn, current_user: dict) -> List[Dict[str, Any]]:
     require_role(current_user, {ROLE_DUENO})
+    store_id = current_user.get("store_id") or "main_store"
     rows = conn.execute(
         """
         SELECT u.id, u.username, u.full_name, u.role_code, r.name AS role_name,
                u.is_active, u.created_at, u.updated_at,
-               (SELECT COUNT(*) FROM sales s WHERE s.user_id = u.id) AS total_sales_count
+               (SELECT COUNT(*) FROM sales s WHERE s.user_id = u.id AND s.store_id = ?) AS total_sales_count
         FROM users u
         JOIN roles r ON r.code = u.role_code
+        WHERE u.store_id = ?
         ORDER BY u.created_at ASC
-        """
+        """,
+        (store_id, store_id),
     ).fetchall()
 
     return [
@@ -192,6 +235,7 @@ def list_users(conn, current_user: dict) -> List[Dict[str, Any]]:
 
 def create_user(conn, current_user: dict, payload: Dict[str, Any]) -> Dict[str, Any]:
     require_role(current_user, {ROLE_DUENO})
+    store_id = current_user.get("store_id") or "main_store"
 
     username = str(payload.get("username") or "").strip().lower()
     full_name = str(payload.get("full_name") or "").strip()
@@ -207,9 +251,9 @@ def create_user(conn, current_user: dict, payload: Dict[str, Any]) -> Dict[str, 
     if role_code not in VALID_ROLES:
         raise DomainError("Rol inválido. Solo existen 'dueno' y 'tendero'.")
 
-    exists = conn.execute("SELECT id FROM users WHERE username = ?", (username,)).fetchone()
+    exists = conn.execute("SELECT id FROM users WHERE username = ? AND store_id = ?", (username, store_id)).fetchone()
     if exists:
-        raise DomainError(f"El nombre de usuario '{username}' ya está registrado.", 409)
+        raise DomainError(f"El nombre de usuario '{username}' ya está registrado en este negocio.", 409)
 
     uid = new_id("usr")
     now = now_iso()
@@ -217,14 +261,15 @@ def create_user(conn, current_user: dict, payload: Dict[str, Any]) -> Dict[str, 
 
     conn.execute(
         """
-        INSERT INTO users (id, username, full_name, password_hash, role_code, is_active, created_at, updated_at)
-        VALUES (?, ?, ?, ?, ?, 1, ?, ?)
+        INSERT INTO users (id, store_id, username, full_name, password_hash, role_code, is_active, created_at, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?)
         """,
-        (uid, username, full_name, pwd_hash, role_code, now, now),
+        (uid, store_id, username, full_name, pwd_hash, role_code, now, now),
     )
 
     return {
         "id": uid,
+        "store_id": store_id,
         "username": username,
         "full_name": full_name,
         "role": role_code,
@@ -236,10 +281,11 @@ def create_user(conn, current_user: dict, payload: Dict[str, Any]) -> Dict[str, 
 
 def update_user(conn, current_user: dict, target_user_id: str, payload: Dict[str, Any]) -> Dict[str, Any]:
     require_role(current_user, {ROLE_DUENO})
+    store_id = current_user.get("store_id") or "main_store"
 
-    target = conn.execute("SELECT * FROM users WHERE id = ?", (target_user_id,)).fetchone()
+    target = conn.execute("SELECT * FROM users WHERE id = ? AND store_id = ?", (target_user_id, store_id)).fetchone()
     if not target:
-        raise DomainError("Usuario no encontrado.", 404)
+        raise DomainError("Usuario no encontrado en este negocio.", 404)
 
     full_name = str(payload.get("full_name", target["full_name"])).strip()
     role_code = str(payload.get("role", target["role_code"])).strip().lower()
@@ -253,11 +299,11 @@ def update_user(conn, current_user: dict, target_user_id: str, payload: Dict[str
     # Impedir que el único Dueño activo se desactive o se quite el rol de Dueño
     if target["role_code"] == ROLE_DUENO and (not is_active or role_code != ROLE_DUENO):
         other_owners = conn.execute(
-            "SELECT COUNT(*) AS cnt FROM users WHERE role_code = 'dueno' AND is_active = 1 AND id != ?",
-            (target_user_id,),
+            "SELECT COUNT(*) AS cnt FROM users WHERE role_code = 'dueno' AND is_active = 1 AND store_id = ? AND id != ?",
+            (store_id, target_user_id),
         ).fetchone()
         if not other_owners or other_owners["cnt"] == 0:
-            raise DomainError("No puedes desactivar ni degradar al único Dueño activo del sistema.")
+            raise DomainError("No puedes desactivar ni degradar al único Dueño activo del negocio.")
 
     now = now_iso()
     new_password = payload.get("password")
@@ -267,18 +313,18 @@ def update_user(conn, current_user: dict, target_user_id: str, payload: Dict[str
             """
             UPDATE users
             SET full_name = ?, role_code = ?, is_active = ?, password_hash = ?, updated_at = ?
-            WHERE id = ?
+            WHERE id = ? AND store_id = ?
             """,
-            (full_name, role_code, 1 if is_active else 0, pwd_hash, now, target_user_id),
+            (full_name, role_code, 1 if is_active else 0, pwd_hash, now, target_user_id, store_id),
         )
     else:
         conn.execute(
             """
             UPDATE users
             SET full_name = ?, role_code = ?, is_active = ?, updated_at = ?
-            WHERE id = ?
+            WHERE id = ? AND store_id = ?
             """,
-            (full_name, role_code, 1 if is_active else 0, now, target_user_id),
+            (full_name, role_code, 1 if is_active else 0, now, target_user_id, store_id),
         )
 
     if not is_active:
@@ -299,31 +345,34 @@ def update_user(conn, current_user: dict, target_user_id: str, payload: Dict[str
 # 2. CATEGORÍAS, PRODUCTOS Y LOTES (FEFO + FIFO)
 # =============================================================================
 
-def list_categories(conn) -> List[Dict[str, Any]]:
+def list_categories(conn, current_user: Optional[dict] = None) -> List[Dict[str, Any]]:
+    store_id = (current_user.get("store_id") if current_user else None) or "main_store"
     rows = conn.execute(
-        "SELECT id, name, description, is_active, created_at FROM categories ORDER BY name ASC"
+        "SELECT id, name, description, is_active, created_at FROM categories WHERE store_id = ? OR store_id = 'main_store' ORDER BY name ASC",
+        (store_id,),
     ).fetchall()
     return [dict(r) for r in rows]
 
 
 def create_category(conn, current_user: dict, payload: Dict[str, Any]) -> Dict[str, Any]:
     require_role(current_user, {ROLE_DUENO})
+    store_id = current_user.get("store_id") or "main_store"
     name = str(payload.get("name") or "").strip()
     description = str(payload.get("description") or "").strip() or None
     if len(name) < 2:
         raise DomainError("El nombre de la categoría debe tener al menos 2 caracteres.")
 
-    exists = conn.execute("SELECT id FROM categories WHERE name = ?", (name,)).fetchone()
+    exists = conn.execute("SELECT id FROM categories WHERE name = ? AND store_id = ?", (name, store_id)).fetchone()
     if exists:
         raise DomainError(f"La categoría '{name}' ya existe.", 409)
 
     cid = new_id("cat")
     now = now_iso()
     conn.execute(
-        "INSERT INTO categories (id, name, description, is_active, created_at) VALUES (?, ?, ?, 1, ?)",
-        (cid, name, description, now),
+        "INSERT INTO categories (id, store_id, name, description, is_active, created_at) VALUES (?, ?, ?, ?, 1, ?)",
+        (cid, store_id, name, description, now),
     )
-    return {"id": cid, "name": name, "description": description, "is_active": 1, "created_at": now}
+    return {"id": cid, "store_id": store_id, "name": name, "description": description, "is_active": 1, "created_at": now}
 
 
 def sort_lots_fefo_fifo(lots: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
@@ -384,8 +433,9 @@ def enrich_lot_status(lot: Dict[str, Any], ref_date: str) -> Dict[str, Any]:
 def list_products(conn, current_user: dict, include_inactive: bool = False) -> List[Dict[str, Any]]:
     ref_date = today_iso()
     is_owner = current_user.get("role") == ROLE_DUENO
+    store_id = current_user.get("store_id") or "main_store"
 
-    where_clause = "" if (is_owner and include_inactive) else "WHERE p.is_active = 1"
+    where_clause = "WHERE p.store_id = ?" if (is_owner and include_inactive) else "WHERE p.store_id = ? AND p.is_active = 1"
     prod_rows = conn.execute(
         f"""
         SELECT p.*, c.name AS category_name
@@ -393,10 +443,11 @@ def list_products(conn, current_user: dict, include_inactive: bool = False) -> L
         LEFT JOIN categories c ON c.id = p.category_id
         {where_clause}
         ORDER BY p.name ASC
-        """
+        """,
+        (store_id,),
     ).fetchall()
 
-    lot_rows = conn.execute("SELECT * FROM lots").fetchall()
+    lot_rows = conn.execute("SELECT * FROM lots WHERE store_id = ?", (store_id,)).fetchall()
     lots_by_product: Dict[str, List[Dict[str, Any]]] = {}
     for lr in lot_rows:
         d = enrich_lot_status(dict(lr), ref_date)
@@ -450,6 +501,7 @@ def list_products(conn, current_user: dict, include_inactive: bool = False) -> L
 
 def create_product(conn, current_user: dict, payload: Dict[str, Any]) -> Dict[str, Any]:
     require_role(current_user, {ROLE_DUENO})
+    store_id = current_user.get("store_id") or "main_store"
 
     name = str(payload.get("name") or "").strip()
     sku = str(payload.get("sku") or "").strip().upper()
@@ -470,20 +522,20 @@ def create_product(conn, current_user: dict, payload: Dict[str, Any]) -> Dict[st
     if min_stock < 0:
         raise DomainError("El stock mínimo no puede ser negativo.")
 
-    if conn.execute("SELECT id FROM products WHERE sku = ?", (sku,)).fetchone():
-        raise DomainError(f"Ya existe un producto con el SKU '{sku}'.", 409)
-    if barcode and conn.execute("SELECT id FROM products WHERE barcode = ?", (barcode,)).fetchone():
-        raise DomainError(f"Ya existe un producto con el código de barras '{barcode}'.", 409)
+    if conn.execute("SELECT id FROM products WHERE sku = ? AND store_id = ?", (sku, store_id)).fetchone():
+        raise DomainError(f"Ya existe un producto con el SKU '{sku}' en tu negocio.", 409)
+    if barcode and conn.execute("SELECT id FROM products WHERE barcode = ? AND store_id = ?", (barcode, store_id)).fetchone():
+        raise DomainError(f"Ya existe un producto con el código de barras '{barcode}' en tu negocio.", 409)
 
     pid = new_id("prd")
     now = now_iso()
 
     conn.execute(
         """
-        INSERT INTO products (id, sku, barcode, name, category_id, unit, sale_price, min_stock, is_active, created_at, updated_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)
+        INSERT INTO products (id, store_id, sku, barcode, name, category_id, unit, sale_price, min_stock, is_active, created_at, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)
         """,
-        (pid, sku, barcode, name, category_id, unit, sale_price, min_stock, now, now),
+        (pid, store_id, sku, barcode, name, category_id, unit, sale_price, min_stock, now, now),
     )
 
     # Si se incluye un lote inicial opcional al crear el producto
@@ -509,10 +561,11 @@ def create_product(conn, current_user: dict, payload: Dict[str, Any]) -> Dict[st
 
 def update_product(conn, current_user: dict, product_id: str, payload: Dict[str, Any]) -> Dict[str, Any]:
     require_role(current_user, {ROLE_DUENO})
+    store_id = current_user.get("store_id") or "main_store"
 
-    existing = conn.execute("SELECT * FROM products WHERE id = ?", (product_id,)).fetchone()
+    existing = conn.execute("SELECT * FROM products WHERE id = ? AND store_id = ?", (product_id, store_id)).fetchone()
     if not existing:
-        raise DomainError("Producto no encontrado.", 404)
+        raise DomainError("Producto no encontrado en este negocio.", 404)
 
     name = str(payload.get("name", existing["name"])).strip()
     sku = str(payload.get("sku", existing["sku"])).strip().upper()
@@ -532,24 +585,24 @@ def update_product(conn, current_user: dict, product_id: str, payload: Dict[str,
         raise DomainError("El precio de venta debe ser mayor a cero.")
 
     dup_sku = conn.execute(
-        "SELECT id FROM products WHERE sku = ? AND id != ?", (sku, product_id)
+        "SELECT id FROM products WHERE sku = ? AND store_id = ? AND id != ?", (sku, store_id, product_id)
     ).fetchone()
     if dup_sku:
-        raise DomainError(f"El SKU '{sku}' ya está asignado a otro producto.", 409)
+        raise DomainError(f"El SKU '{sku}' ya está asignado a otro producto en este negocio.", 409)
 
     if barcode:
         dup_bar = conn.execute(
-            "SELECT id FROM products WHERE barcode = ? AND id != ?", (barcode, product_id)
+            "SELECT id FROM products WHERE barcode = ? AND store_id = ? AND id != ?", (barcode, store_id, product_id)
         ).fetchone()
         if dup_bar:
-            raise DomainError(f"El código de barras '{barcode}' ya pertenece a otro producto.", 409)
+            raise DomainError(f"El código de barras '{barcode}' ya pertenece a otro producto en este negocio.", 409)
 
     conn.execute(
         """
         UPDATE products
         SET sku = ?, barcode = ?, name = ?, category_id = ?, unit = ?,
             sale_price = ?, min_stock = ?, is_active = ?, updated_at = ?
-        WHERE id = ?
+        WHERE id = ? AND store_id = ?
         """,
         (
             sku,
@@ -562,6 +615,7 @@ def update_product(conn, current_user: dict, product_id: str, payload: Dict[str,
             1 if is_active else 0,
             now_iso(),
             product_id,
+            store_id,
         ),
     )
 
@@ -572,12 +626,13 @@ def update_product(conn, current_user: dict, product_id: str, payload: Dict[str,
 def list_all_lots(conn, current_user: dict, product_id: Optional[str] = None) -> List[Dict[str, Any]]:
     require_role(current_user, {ROLE_DUENO})
     ref_date = today_iso()
+    store_id = current_user.get("store_id") or "main_store"
 
-    params = ()
-    where_sql = ""
+    params: List[Any] = [store_id]
+    where_sql = "WHERE l.store_id = ?"
     if product_id:
-        where_sql = "WHERE l.product_id = ?"
-        params = (product_id,)
+        where_sql += " AND l.product_id = ?"
+        params.append(product_id)
 
     rows = conn.execute(
         f"""
@@ -586,7 +641,7 @@ def list_all_lots(conn, current_user: dict, product_id: Optional[str] = None) ->
         JOIN products p ON p.id = l.product_id
         {where_sql}
         """,
-        params,
+        tuple(params),
     ).fetchall()
 
     enriched = [enrich_lot_status(dict(r), ref_date) for r in rows]
@@ -595,6 +650,7 @@ def list_all_lots(conn, current_user: dict, product_id: Optional[str] = None) ->
 
 def create_lot(conn, current_user: dict, payload: Dict[str, Any]) -> Dict[str, Any]:
     require_role(current_user, {ROLE_DUENO})
+    store_id = current_user.get("store_id") or "main_store"
 
     product_id = str(payload.get("product_id") or "").strip()
     lot_number = str(payload.get("lot_number") or "").strip().upper()
@@ -604,9 +660,9 @@ def create_lot(conn, current_user: dict, payload: Dict[str, Any]) -> Dict[str, A
     expiration_date = validate_date_str(payload.get("expiration_date"), "fecha de vencimiento", allow_none=True)
     notes = str(payload.get("notes") or "").strip() or None
 
-    prod = conn.execute("SELECT id, name FROM products WHERE id = ?", (product_id,)).fetchone()
+    prod = conn.execute("SELECT id, name FROM products WHERE id = ? AND store_id = ?", (product_id, store_id)).fetchone()
     if not prod:
-        raise DomainError("El producto seleccionado no existe.", 404)
+        raise DomainError("El producto seleccionado no existe en tu negocio.", 404)
     if not lot_number:
         raise DomainError("El código de lote es obligatorio.")
     if quantity <= 0:
@@ -615,11 +671,11 @@ def create_lot(conn, current_user: dict, payload: Dict[str, Any]) -> Dict[str, A
         raise DomainError("El costo unitario no puede ser negativo.")
 
     dup = conn.execute(
-        "SELECT id FROM lots WHERE product_id = ? AND lot_number = ?",
-        (product_id, lot_number),
+        "SELECT id FROM lots WHERE product_id = ? AND lot_number = ? AND store_id = ?",
+        (product_id, lot_number, store_id),
     ).fetchone()
     if dup:
-        raise DomainError(f"El lote '{lot_number}' ya existe para este producto.", 409)
+        raise DomainError(f"El lote '{lot_number}' ya existe para este producto en tu negocio.", 409)
 
     lid = new_id("lot")
     now = now_iso()
@@ -627,14 +683,15 @@ def create_lot(conn, current_user: dict, payload: Dict[str, Any]) -> Dict[str, A
     conn.execute(
         """
         INSERT INTO lots (
-            id, product_id, lot_number, entry_date, expiration_date,
+            id, store_id, product_id, lot_number, entry_date, expiration_date,
             unit_cost, initial_quantity, available_quantity, notes,
             created_by, created_at, updated_at
         )
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """,
         (
             lid,
+            store_id,
             product_id,
             lot_number,
             entry_date,
@@ -652,13 +709,14 @@ def create_lot(conn, current_user: dict, payload: Dict[str, Any]) -> Dict[str, A
     conn.execute(
         """
         INSERT INTO inventory_movements (
-            id, product_id, lot_id, movement_type, quantity,
+            id, store_id, product_id, lot_id, movement_type, quantity,
             previous_stock, new_stock, unit_cost, reason, reference_id, user_id, created_at
         )
-        VALUES (?, ?, ?, 'ENTRADA_LOTE', ?, 0, ?, ?, ?, ?, ?, ?)
+        VALUES (?, ?, ?, ?, 'ENTRADA_LOTE', ?, 0, ?, ?, ?, ?, ?, ?)
         """,
         (
             new_id("mov"),
+            store_id,
             product_id,
             lid,
             quantity,
@@ -681,10 +739,11 @@ def adjust_lot_inventory(conn, current_user: dict, lot_id: str, payload: Dict[st
     manteniendo trazabilidad en inventory_movements.
     """
     require_role(current_user, {ROLE_DUENO})
+    store_id = current_user.get("store_id") or "main_store"
 
-    lot = conn.execute("SELECT * FROM lots WHERE id = ?", (lot_id,)).fetchone()
+    lot = conn.execute("SELECT * FROM lots WHERE id = ? AND store_id = ?", (lot_id, store_id)).fetchone()
     if not lot:
-        raise DomainError("Lote no encontrado.", 404)
+        raise DomainError("Lote no encontrado en tu negocio.", 404)
 
     operation = str(payload.get("operation") or "AJUSTE_DIRECTO").strip().upper()
     reason = str(payload.get("reason") or "").strip()
@@ -726,22 +785,23 @@ def adjust_lot_inventory(conn, current_user: dict, lot_id: str, payload: Dict[st
         """
         UPDATE lots
         SET available_quantity = ?, expiration_date = ?, unit_cost = ?, updated_at = ?
-        WHERE id = ?
+        WHERE id = ? AND store_id = ?
         """,
-        (new_qty, expiration_date, unit_cost, now, lot_id),
+        (new_qty, expiration_date, unit_cost, now, lot_id, store_id),
     )
 
     if delta != 0:
         conn.execute(
             """
             INSERT INTO inventory_movements (
-                id, product_id, lot_id, movement_type, quantity,
+                id, store_id, product_id, lot_id, movement_type, quantity,
                 previous_stock, new_stock, unit_cost, reason, reference_id, user_id, created_at
             )
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 new_id("mov"),
+                store_id,
                 lot["product_id"],
                 lot_id,
                 operation,
@@ -762,9 +822,10 @@ def adjust_lot_inventory(conn, current_user: dict, lot_id: str, payload: Dict[st
 
 def list_inventory_movements(conn, current_user: dict, filters: Dict[str, Any]) -> List[Dict[str, Any]]:
     require_role(current_user, {ROLE_DUENO})
+    store_id = current_user.get("store_id") or "main_store"
 
-    clauses = []
-    params: List[Any] = []
+    clauses = ["m.store_id = ?"]
+    params: List[Any] = [store_id]
 
     if filters.get("product_id"):
         clauses.append("m.product_id = ?")
@@ -799,6 +860,7 @@ def list_inventory_movements(conn, current_user: dict, filters: Dict[str, Any]) 
 
 def register_sale(conn, current_user: dict, payload: Dict[str, Any]) -> Dict[str, Any]:
     require_role(current_user, {ROLE_DUENO, ROLE_TENDERO})
+    store_id = current_user.get("store_id") or "main_store"
 
     items_req = payload.get("items")
     if not isinstance(items_req, list) or len(items_req) == 0:
@@ -815,8 +877,8 @@ def register_sale(conn, current_user: dict, payload: Dict[str, Any]) -> Dict[str
     client_op_id = str(payload.get("client_operation_id") or "").strip() or None
     if client_op_id:
         existing_sale = conn.execute(
-            "SELECT id FROM sales WHERE client_operation_id = ?",
-            (client_op_id,),
+            "SELECT id FROM sales WHERE client_operation_id = ? AND store_id = ?",
+            (client_op_id, store_id),
         ).fetchone()
         if existing_sale:
             return get_sale_by_id(conn, current_user, existing_sale["id"])
@@ -834,7 +896,7 @@ def register_sale(conn, current_user: dict, payload: Dict[str, Any]) -> Dict[str
         consolidated[pid] = round_qty(consolidated.get(pid, 0) + qty)
 
     sale_id = new_id("vta")
-    count_row = conn.execute("SELECT COUNT(*) AS cnt FROM sales").fetchone()
+    count_row = conn.execute("SELECT COUNT(*) AS cnt FROM sales WHERE store_id = ?", (store_id,)).fetchone()
     next_num = (count_row["cnt"] if count_row else 0) + 1
     folio = f"POS-{next_num:06d}"
 
@@ -842,13 +904,13 @@ def register_sale(conn, current_user: dict, payload: Dict[str, Any]) -> Dict[str
     prepared_items = []
 
     for pid, needed_qty in consolidated.items():
-        prod = conn.execute("SELECT * FROM products WHERE id = ?", (pid,)).fetchone()
+        prod = conn.execute("SELECT * FROM products WHERE id = ? AND store_id = ?", (pid, store_id)).fetchone()
         if not prod or not prod["is_active"]:
-            raise DomainError(f"El producto solicitado ({pid}) no existe o está inactivo.")
+            raise DomainError(f"El producto solicitado ({pid}) no existe o está inactivo en este negocio.")
 
         lot_rows = conn.execute(
-            "SELECT * FROM lots WHERE product_id = ?",
-            (pid,),
+            "SELECT * FROM lots WHERE product_id = ? AND store_id = ?",
+            (pid, store_id),
         ).fetchall()
         enriched_lots = [enrich_lot_status(dict(r), ref_date) for r in lot_rows]
         ordered_lots = sort_lots_fefo_fifo(enriched_lots)
@@ -918,13 +980,14 @@ def register_sale(conn, current_user: dict, payload: Dict[str, Any]) -> Dict[str
     conn.execute(
         """
         INSERT INTO sales (
-            id, folio, client_operation_id, user_id, payment_method_code,
+            id, store_id, folio, client_operation_id, user_id, payment_method_code,
             subtotal, total, amount_received, change_amount, status, notes, created_at
         )
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'COMPLETADA', ?, ?)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'COMPLETADA', ?, ?)
         """,
         (
             sale_id,
+            store_id,
             folio,
             client_op_id,
             current_user["id"],
@@ -964,8 +1027,8 @@ def register_sale(conn, current_user: dict, payload: Dict[str, Any]) -> Dict[str
 
         for alloc in item["allocations"]:
             conn.execute(
-                "UPDATE lots SET available_quantity = ?, updated_at = ? WHERE id = ?",
-                (alloc["new_stock"], now, alloc["lot_id"]),
+                "UPDATE lots SET available_quantity = ?, updated_at = ? WHERE id = ? AND store_id = ?",
+                (alloc["new_stock"], now, alloc["lot_id"], store_id),
             )
             conn.execute(
                 """
@@ -984,13 +1047,14 @@ def register_sale(conn, current_user: dict, payload: Dict[str, Any]) -> Dict[str
             conn.execute(
                 """
                 INSERT INTO inventory_movements (
-                    id, product_id, lot_id, movement_type, quantity,
+                    id, store_id, product_id, lot_id, movement_type, quantity,
                     previous_stock, new_stock, unit_cost, reason, reference_id, user_id, created_at
                 )
-                VALUES (?, ?, ?, 'SALIDA_VENTA', ?, ?, ?, ?, ?, ?, ?, ?)
+                VALUES (?, ?, ?, ?, 'SALIDA_VENTA', ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     new_id("mov"),
+                    store_id,
                     p["id"],
                     alloc["lot_id"],
                     -alloc["take_qty"],
@@ -1008,6 +1072,7 @@ def register_sale(conn, current_user: dict, payload: Dict[str, Any]) -> Dict[str
 
 
 def get_sale_by_id(conn, current_user: dict, sale_id: str) -> Dict[str, Any]:
+    store_id = current_user.get("store_id") or "main_store"
     row = conn.execute(
         """
         SELECT s.*, u.full_name AS seller_name, u.username AS seller_username,
@@ -1015,13 +1080,13 @@ def get_sale_by_id(conn, current_user: dict, sale_id: str) -> Dict[str, Any]:
         FROM sales s
         JOIN users u ON u.id = s.user_id
         JOIN payment_methods pm ON pm.code = s.payment_method_code
-        WHERE s.id = ?
+        WHERE s.id = ? AND s.store_id = ?
         """,
-        (sale_id,),
+        (sale_id, store_id),
     ).fetchone()
 
     if not row:
-        raise DomainError("Venta no encontrada.", 404)
+        raise DomainError("Venta no encontrada en este negocio.", 404)
 
     # El Tendero únicamente puede consultar sus propias ventas operativas
     if current_user["role"] == ROLE_TENDERO and row["user_id"] != current_user["id"]:
@@ -1054,6 +1119,7 @@ def get_sale_by_id(conn, current_user: dict, sale_id: str) -> Dict[str, Any]:
 
     return {
         "id": row["id"],
+        "store_id": row["store_id"],
         "folio": row["folio"],
         "user_id": row["user_id"],
         "seller_name": row["seller_name"],
@@ -1072,8 +1138,9 @@ def get_sale_by_id(conn, current_user: dict, sale_id: str) -> Dict[str, Any]:
 
 
 def list_sales(conn, current_user: dict, filters: Dict[str, Any]) -> Dict[str, Any]:
-    clauses = []
-    params: List[Any] = []
+    store_id = current_user.get("store_id") or "main_store"
+    clauses = ["s.store_id = ?"]
+    params: List[Any] = [store_id]
 
     # Restricción estricta para Tendero: solo sus propias ventas
     if current_user["role"] == ROLE_TENDERO:
@@ -1098,7 +1165,7 @@ def list_sales(conn, current_user: dict, filters: Dict[str, Any]) -> Dict[str, A
         )
         params.append(filters["product_id"])
 
-    where_sql = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+    where_sql = f"WHERE {' AND '.join(clauses)}"
 
     rows = conn.execute(
         f"""
@@ -1128,4 +1195,303 @@ def list_sales(conn, current_user: dict, filters: Dict[str, Any]) -> Dict[str, A
             "grand_total": grand_total,
             "by_payment_method": totals_by_method,
         },
+    }
+
+
+# =============================================================================
+# 4. AUTENTICACIÓN GOOGLE, REGISTRO RÁPIDO DE NEGOCIO Y MIGRACIÓN
+# =============================================================================
+
+def authenticate_google_user(conn, google_payload: Dict[str, Any], ip: str = "", ua: str = "") -> Dict[str, Any]:
+    google_sub = str(google_payload.get("sub") or google_payload.get("google_sub") or google_payload.get("id") or "").strip()
+    google_email = str(google_payload.get("email") or "").strip().lower()
+    full_name = str(google_payload.get("name") or google_payload.get("full_name") or "").strip()
+    picture = str(google_payload.get("picture") or "")
+
+    if not google_sub and not google_email:
+        raise DomainError("Datos de identidad de Google insuficientes.", 400)
+
+    # Buscar usuario por google_sub o por email
+    query = """
+        SELECT u.*, r.name AS role_name,
+               st.store_name, st.nit AS store_nit, st.owner_name AS store_owner_name,
+               st.address AS store_address, st.neighborhood AS store_neighborhood
+        FROM users u
+        JOIN roles r ON r.code = u.role_code
+        LEFT JOIN stores st ON st.id = u.store_id
+        WHERE (u.google_sub = ? AND ? != '') OR (u.google_email = ? AND ? != '')
+    """
+    row = conn.execute(query, (google_sub, google_sub, google_email, google_email)).fetchone()
+
+    if row:
+        if not row["is_active"]:
+            raise AuthError("Esta cuenta se encuentra desactivada. Contacta al Dueño.", 403)
+        # Si no tenía google_sub guardado, actualizarlo
+        if not row["google_sub"] and google_sub:
+            conn.execute("UPDATE users SET google_sub = ? WHERE id = ?", (google_sub, row["id"]))
+
+        raw_token = create_session(conn, row["id"], ip, ua)
+        return {
+            "registered": True,
+            "token": raw_token,
+            "user": {
+                "id": row["id"],
+                "store_id": row["store_id"] or "main_store",
+                "username": row["username"],
+                "full_name": row["full_name"],
+                "role": row["role_code"],
+                "role_name": row["role_name"],
+                "is_active": bool(row["is_active"]),
+                "google_sub": google_sub,
+                "google_email": google_email,
+                "store": {
+                    "id": row["store_id"],
+                    "store_name": row["store_name"] or "Tienda Kairo",
+                    "nit": row["store_nit"] or "",
+                    "owner_name": row["store_owner_name"] or "",
+                    "address": row["store_address"] or "",
+                    "neighborhood": row["store_neighborhood"] or "",
+                } if row["store_id"] else None,
+            },
+        }
+
+    # Si es la primera vez que entra con este Google
+    return {
+        "registered": False,
+        "needs_registration": True,
+        "google_profile": {
+            "google_sub": google_sub,
+            "email": google_email,
+            "full_name": full_name,
+            "picture": picture,
+        },
+    }
+
+
+def complete_google_store_registration(conn, payload: Dict[str, Any], ip: str = "", ua: str = "") -> Dict[str, Any]:
+    google_sub = str(payload.get("google_sub") or payload.get("sub") or "").strip()
+    google_email = str(payload.get("google_email") or payload.get("email") or "").strip().lower()
+    full_name = str(payload.get("full_name") or payload.get("name") or "").strip()
+
+    store_name = str(payload.get("store_name") or "").strip()
+    nit = str(payload.get("nit") or "").strip()
+    owner_name = str(payload.get("owner_name") or full_name).strip()
+    owner_document = str(payload.get("owner_document") or "").strip()
+    address = str(payload.get("address") or "").strip()
+    neighborhood = str(payload.get("neighborhood") or "").strip()
+
+    if not google_sub and not google_email:
+        raise DomainError("Faltan datos de autenticación de Google.")
+    if len(store_name) < 2:
+        raise DomainError("El nombre de la tienda o negocio es obligatorio (mínimo 2 caracteres).")
+    if len(full_name) < 2:
+        raise DomainError("El nombre del propietario o encargado es obligatorio.")
+
+    # Verificar si ya existe este google_sub
+    existing = conn.execute(
+        "SELECT id FROM users WHERE (google_sub = ? AND ? != '') OR (google_email = ? AND ? != '')",
+        (google_sub, google_sub, google_email, google_email),
+    ).fetchone()
+    if existing:
+        raise DomainError("Esta cuenta de Google ya se encuentra registrada. Inicia sesión directamente.", 409)
+
+    store_id = new_id("sto")
+    user_id = new_id("usr")
+    now = now_iso()
+
+    base_user = (google_email.split("@")[0] if google_email else "dueno").lower()
+    clean_username = "".join(c for c in base_user if c.isalnum() or c == "_")[:12] or "dueno"
+    username = f"{clean_username}_{user_id[-4:]}"
+
+    # Crear negocio
+    conn.execute(
+        """
+        INSERT INTO stores (id, store_name, nit, owner_name, owner_document, address, neighborhood, created_at, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """,
+        (store_id, store_name, nit or "900.000.000-1", owner_name or full_name, owner_document, address, neighborhood, now, now),
+    )
+
+    # Crear usuario Dueño
+    conn.execute(
+        """
+        INSERT INTO users (id, store_id, username, full_name, password_hash, role_code, is_active, google_sub, google_email, created_at, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?)
+        """,
+        (user_id, store_id, username, full_name, "GOOGLE_OAUTH_ACCOUNT", ROLE_DUENO, google_sub, google_email, now, now),
+    )
+
+    # Crear categorías base para esta nueva tienda
+    default_categories = [
+        ("cat_abarrotes", "Abarrotes", "Alimentos no perecederos y despensa general"),
+        ("cat_lacteos", "Lácteos y Refrigerados", "Leche, derivados lácteos y refrigerados con control de vencimiento"),
+        ("cat_bebidas", "Bebidas", "Aguas, refrescos, maltas y jugos"),
+        ("cat_granos", "Granos y Cereales", "Arroz, lentejas, fríjol y harinas"),
+        ("cat_aseo", "Aseo y Hogar", "Productos de limpieza e higiene"),
+    ]
+    for cid_prefix, cname, cdesc in default_categories:
+        cat_id = f"{cid_prefix}_{store_id[-6:]}"
+        conn.execute(
+            "INSERT OR IGNORE INTO categories (id, store_id, name, description, is_active, created_at) VALUES (?, ?, ?, ?, 1, ?)",
+            (cat_id, store_id, cname, cdesc, now),
+        )
+
+    raw_token = create_session(conn, user_id, ip, ua)
+    return {
+        "token": raw_token,
+        "user": {
+            "id": user_id,
+            "store_id": store_id,
+            "username": username,
+            "full_name": full_name,
+            "role": ROLE_DUENO,
+            "role_name": "Dueño",
+            "is_active": True,
+            "google_sub": google_sub,
+            "google_email": google_email,
+            "store": {
+                "id": store_id,
+                "store_name": store_name,
+                "nit": nit,
+                "owner_name": owner_name or full_name,
+                "owner_document": owner_document,
+                "address": address,
+                "neighborhood": neighborhood,
+            },
+        },
+    }
+
+
+def migrate_local_data_to_store(conn, current_user: dict, payload: Dict[str, Any]) -> Dict[str, Any]:
+    require_role(current_user, {ROLE_DUENO})
+    store_id = current_user.get("store_id") or "main_store"
+    now = now_iso()
+
+    categories = payload.get("categories") or []
+    products = payload.get("products") or []
+    lots = payload.get("lots") or []
+    sales = payload.get("sales") or []
+
+    migrated_cats = 0
+    migrated_prods = 0
+    migrated_lots = 0
+    migrated_sales = 0
+
+    # 1. Categorías
+    for c in categories:
+        cid = str(c.get("id") or new_id("cat")).strip()
+        cname = str(c.get("name") or "").strip()
+        if not cname:
+            continue
+        exists = conn.execute("SELECT id FROM categories WHERE (id = ? OR name = ?) AND store_id = ?", (cid, cname, store_id)).fetchone()
+        if not exists:
+            conn.execute(
+                "INSERT INTO categories (id, store_id, name, description, is_active, created_at) VALUES (?, ?, ?, ?, ?, ?)",
+                (cid, store_id, cname, c.get("description"), 1 if c.get("is_active", True) else 0, c.get("created_at") or now),
+            )
+            migrated_cats += 1
+
+    # 2. Productos
+    for p in products:
+        pid = str(p.get("id") or new_id("prd")).strip()
+        sku = str(p.get("sku") or "").strip().upper()
+        name = str(p.get("name") or "").strip()
+        if not sku or not name:
+            continue
+        barcode = str(p.get("barcode") or "").strip() or None
+        exists = conn.execute("SELECT id FROM products WHERE (id = ? OR sku = ?) AND store_id = ?", (pid, sku, store_id)).fetchone()
+        if not exists:
+            conn.execute(
+                """
+                INSERT INTO products (id, store_id, sku, barcode, name, category_id, unit, sale_price, min_stock, is_active, created_at, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    pid,
+                    store_id,
+                    sku,
+                    barcode,
+                    name,
+                    p.get("category_id"),
+                    p.get("unit") or "und",
+                    float(p.get("sale_price", 0)),
+                    float(p.get("min_stock", 5)),
+                    1 if p.get("is_active", True) else 0,
+                    p.get("created_at") or now,
+                    p.get("updated_at") or now,
+                ),
+            )
+            migrated_prods += 1
+
+    # 3. Lotes
+    for l in lots:
+        lid = str(l.get("id") or new_id("lot")).strip()
+        pid = str(l.get("product_id") or "").strip()
+        lot_num = str(l.get("lot_number") or "").strip().upper()
+        if not pid or not lot_num:
+            continue
+        prod_exists = conn.execute("SELECT id FROM products WHERE id = ? AND store_id = ?", (pid, store_id)).fetchone()
+        if not prod_exists:
+            continue
+        exists = conn.execute("SELECT id FROM lots WHERE (id = ? OR (product_id = ? AND lot_number = ?)) AND store_id = ?", (lid, pid, lot_num, store_id)).fetchone()
+        if not exists:
+            init_qty = float(l.get("initial_quantity") or l.get("quantity") or 0)
+            avail_qty = float(l.get("available_quantity") if l.get("available_quantity") is not None else init_qty)
+            conn.execute(
+                """
+                INSERT INTO lots (id, store_id, product_id, lot_number, entry_date, expiration_date, unit_cost, initial_quantity, available_quantity, notes, created_by, created_at, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    lid,
+                    store_id,
+                    pid,
+                    lot_num,
+                    l.get("entry_date") or today_iso(),
+                    l.get("expiration_date"),
+                    float(l.get("unit_cost", 0)),
+                    init_qty,
+                    avail_qty,
+                    l.get("notes"),
+                    current_user["id"],
+                    l.get("created_at") or now,
+                    l.get("updated_at") or now,
+                ),
+            )
+            migrated_lots += 1
+
+    # 4. Ventas
+    for s in sales:
+        sid = str(s.get("id") or new_id("vta")).strip()
+        folio = str(s.get("folio") or f"MIG-{sid[-6:]}").strip()
+        exists = conn.execute("SELECT id FROM sales WHERE (id = ? OR folio = ?) AND store_id = ?", (sid, folio, store_id)).fetchone()
+        if not exists:
+            conn.execute(
+                """
+                INSERT INTO sales (id, store_id, folio, client_operation_id, user_id, payment_method_code, subtotal, total, amount_received, change_amount, status, notes, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    sid,
+                    store_id,
+                    folio,
+                    s.get("client_operation_id"),
+                    current_user["id"],
+                    s.get("payment_method") or "efectivo",
+                    float(s.get("subtotal") or s.get("total") or 0),
+                    float(s.get("total") or 0),
+                    float(s.get("amount_received") or s.get("total") or 0),
+                    float(s.get("change_amount") or 0),
+                    s.get("status") or "COMPLETADA",
+                    s.get("notes"),
+                    s.get("created_at") or now,
+                ),
+            )
+            migrated_sales += 1
+
+    return {
+        "migrated_categories": migrated_cats,
+        "migrated_products": migrated_prods,
+        "migrated_lots": migrated_lots,
+        "migrated_sales": migrated_sales,
     }

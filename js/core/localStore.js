@@ -208,6 +208,18 @@ export function getStoredProfileSync() {
   }
 }
 
+export function saveStoreProfileSync(profile) {
+  try {
+    if (!profile) {
+      localStorage.removeItem(LS_KEYS.STORE_PROFILE)
+    } else {
+      localStorage.setItem(LS_KEYS.STORE_PROFILE, JSON.stringify(profile))
+    }
+  } catch {
+    // ignore
+  }
+}
+
 export function getActiveSessionSync() {
   try {
     const raw = localStorage.getItem(LS_KEYS.ACTIVE_SESSION)
@@ -1780,3 +1792,17 @@ export async function createPrivateReviewLocal(payload, currentUser) {
   await putInStore('reviews', review)
   return review
 }
+
+export async function exportAllLocalDataSync() {
+  try {
+    const categories = await getAllFromStore('categories')
+    const products = await getAllFromStore('products')
+    const lots = await getAllFromStore('lots')
+    const sales = await getAllFromStore('sales')
+    return { categories, products, lots, sales }
+  } catch (err) {
+    console.warn('Error al exportar datos locales para sincronización:', err)
+    return { categories: [], products: [], lots: [], sales: [] }
+  }
+}
+

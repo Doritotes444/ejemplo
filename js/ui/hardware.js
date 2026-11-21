@@ -374,18 +374,31 @@ export function openTransferVerifierModal(totalAmount) {
   let capturedDataUrl = existing?.photo_data_url || null
   let capturedTimestampISO = existing?.timestamp || null
   let capturedTimestampDisplay = existing?.timestamp_display || null
+  let autoCaptureLoopId = null
+  let isAnalyzingFrame = false
+  let hasCapturedFrame = Boolean(capturedDataUrl)
 
   function stopCameraStream() {
+    if (autoCaptureLoopId) {
+      clearInterval(autoCaptureLoopId)
+      autoCaptureLoopId = null
+    }
     if (mediaStream) {
-      mediaStream.getTracks().forEach((t) => t.stop())
+      try {
+        mediaStream.getTracks().forEach((t) => {
+          try {
+            t.stop()
+          } catch {}
+        })
+      } catch {}
       mediaStream = null
     }
   }
 
   openDialog({
     title: 'Verificar Transferencia (Nequi / Bancolombia)',
-    subtitle: `Captura fotográfica del comprobante en pantalla con sello de tiempo exacto por ${formatCOP(totalAmount)}.`,
-    maxWidth: '540px',
+    subtitle: `Captura automática al detectar QR o comprobante en vivo por ${formatCOP(totalAmount)}. Sin pulsar obturador.`,
+    maxWidth: '560px',
     onClose: () => {
       stopCameraStream()
     },
@@ -401,12 +414,12 @@ export function openTransferVerifierModal(totalAmount) {
             </select>
           </div>
           <div class="form-field">
-            <label for="tv-reference">Referencia / Últimos 4 dígitos (opcional)</label>
-            <input id="tv-reference" type="text" placeholder="Ej. M89402" value="${escapeHTML(existing?.reference || '')}" />
+            <label for="tv-reference">Referencia / Código detectado</label>
+            <input id="tv-reference" type="text" placeholder="Ej. QR-98402 o M89402" value="${escapeHTML(existing?.reference || '')}" />
           </div>
         </div>
 
-        <div class="camera-capture-stage">
+        <div class="camera-capture-stage" style="position: relative;">
           <video
             id="transfer-video-stream"
             class="transfer-video-el"
@@ -426,8 +439,10 @@ export function openTransferVerifierModal(totalAmount) {
 
           <div id="tv-camera-badge" class="camera-live-badge">
             ${icon('camera', 14)}
-            <span id="tv-camera-status-text">Activando cámara trasera...</span>
+            <span id="tv-camera-status-text">${capturedDataUrl ? 'Fotograma conservado' : 'Analizando video en vivo para auto-captura...'}</span>
           </div>
+
+          <div id="tv-auto-scanner-line" class="qr-scanner-line" ${capturedDataUrl ? 'hidden' : ''}></div>
         </div>
 
         <div id="tv-timestamp-readout" class="timestamp-readout" ${capturedTimestampDisplay ? '' : 'hidden'}>
@@ -438,11 +453,11 @@ export function openTransferVerifierModal(totalAmount) {
         <div class="camera-controls-bar">
           <button type="button" class="btn btn-outline btn-sm" id="btn-retake-transfer" ${capturedDataUrl ? '' : 'hidden'}>
             ${icon('refresh', 14)}
-            <span>Repetir Foto</span>
+            <span>Repetir Captura</span>
           </button>
-          <button type="button" class="btn btn-primary" id="btn-capture-transfer-photo">
-            ${icon('camera', 16)}
-            <span>Tomar Foto en &lt;canvas&gt;</span>
+          <button type="button" class="btn btn-ghost btn-sm" id="btn-manual-transfer-snap" ${capturedDataUrl ? 'hidden' : ''} title="Capturar fotograma manual si la pantalla no tiene código QR">
+            ${icon('camera', 14)}
+            <span>Captura manual</span>
           </button>
         </div>
 
@@ -464,62 +479,42 @@ export function openTransferVerifierModal(totalAmount) {
       const video = modal.querySelector('#transfer-video-stream')
       const canvas = modal.querySelector('#transfer-capture-canvas')
       const statusText = modal.querySelector('#tv-camera-status-text')
-      const btnCapture = modal.querySelector('#btn-capture-transfer-photo')
+      const btnManual = modal.querySelector('#btn-manual-transfer-snap')
       const btnRetake = modal.querySelector('#btn-retake-transfer')
       const btnSave = modal.querySelector('#btn-save-transfer-verification')
       const btnCancel = modal.querySelector('#btn-cancel-transfer')
       const tsBox = modal.querySelector('#tv-timestamp-readout')
       const tsVal = modal.querySelector('#tv-timestamp-val')
+      const scanLine = modal.querySelector('#tv-auto-scanner-line')
 
-      // Si ya existía una captura previa, dibujarla en el canvas
-      if (capturedDataUrl && canvas) {
-        const img = new Image()
-        img.onload = () => {
-          const ctx = canvas.getContext('2d')
-          ctx.drawImage(img, 0, 0, canvas.width, canvas.height)
-        }
-        img.src = capturedDataUrl
-      }
-
-      async function startRearCamera() {
-        if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-          if (statusText) {
-            statusText.textContent = 'Modo captura directa <canvas> listo (sin cámara física).'
-          }
-          return
-        }
+      let barcodeDetectorInstance = null
+      if ('BarcodeDetector' in window) {
         try {
-          mediaStream = await navigator.mediaDevices.getUserMedia({
-            video: {
-              facingMode: { ideal: 'environment' },
-              width: { ideal: 640 },
-              height: { ideal: 420 },
-            },
-            audio: false,
-          })
-          if (video) {
-            video.srcObject = mediaStream
-            await video.play().catch(() => {})
-          }
-          if (statusText) {
-            statusText.textContent = 'Cámara trasera activa · Enfoca la pantalla del pago'
-          }
+          barcodeDetectorInstance = new window.BarcodeDetector({ formats: ['qr_code', 'code_128', 'ean_13'] })
         } catch {
-          if (statusText) {
-            statusText.textContent = 'Cámara en modo respaldo · Pulsa "Tomar Foto" para capturar comprobante'
-          }
+          barcodeDetectorInstance = null
         }
       }
 
-      startRearCamera()
+      function executeCaptureSnapshot(detectedCode = null) {
+        if (!canvas || hasCapturedFrame) return
+        hasCapturedFrame = true
 
-      btnCapture?.addEventListener('click', () => {
-        if (!canvas) return
+        if (autoCaptureLoopId) {
+          clearInterval(autoCaptureLoopId)
+          autoCaptureLoopId = null
+        }
+
         const ctx = canvas.getContext('2d')
         const width = canvas.width
         const height = canvas.height
         const channel = modal.querySelector('#tv-channel')?.value || 'Nequi'
-        const ref = modal.querySelector('#tv-reference')?.value.trim() || 'VERIF-CAM'
+        const refInput = modal.querySelector('#tv-reference')
+
+        if (detectedCode && refInput && !refInput.value) {
+          refInput.value = detectedCode
+        }
+        const ref = refInput?.value.trim() || detectedCode || 'QR-PAGO-VERIF'
 
         const now = new Date()
         capturedTimestampISO = now.toISOString()
@@ -528,11 +523,10 @@ export function openTransferVerifierModal(totalAmount) {
           timeStyle: 'medium',
         })
 
-        // 1. Capturar el frame de video real si el stream está activo; si no, renderizar comprobante de cámara
+        // 1. Capturar el fotograma exacto del video a <canvas>
         if (video && mediaStream && video.readyState >= 2) {
           ctx.drawImage(video, 0, 0, width, height)
         } else {
-          // Respaldo visual de cámara en <canvas> cuando se ejecuta en un dispositivo sin webcam física
           ctx.fillStyle = '#11161f'
           ctx.fillRect(0, 0, width, height)
 
@@ -542,7 +536,7 @@ export function openTransferVerifierModal(totalAmount) {
 
           ctx.fillStyle = '#10b981'
           ctx.font = 'bold 18px sans-serif'
-          ctx.fillText(`COMPROBANTE DE TRANSFERENCIA ${channel.toUpperCase()}`, 48, 72)
+          ctx.fillText(`COMPROBANTE DE PAGO ${channel.toUpperCase()}`, 48, 72)
 
           ctx.fillStyle = '#f3f4f6'
           ctx.font = 'bold 34px monospace'
@@ -555,18 +549,18 @@ export function openTransferVerifierModal(totalAmount) {
             48,
             175
           )
-          ctx.fillText(`Referencia de operación: ${ref}`, 48, 205)
-          ctx.fillText(`Estado: PAGO EXITOSO VERIFICADO EN MOSTRADOR`, 48, 235)
+          ctx.fillText(`Referencia detectada: ${ref}`, 48, 205)
+          ctx.fillText(`Estado: DETECCIÓN AUTOMÁTICA DE QR COMPLETADA`, 48, 235)
         }
 
-        // 2. Estampar franja inferior de auditoría con fecha y hora exacta (timestamp)
-        ctx.fillStyle = 'rgba(9, 12, 16, 0.88)'
+        // 2. Estampar franja inferior con sello de auditoría y timestamp
+        ctx.fillStyle = 'rgba(9, 12, 16, 0.92)'
         ctx.fillRect(0, height - 74, width, 74)
 
         ctx.fillStyle = '#10b981'
         ctx.font = 'bold 13px monospace'
         ctx.fillText(
-          `VERIFICADO: ${channel.toUpperCase()} · ${formatCOP(totalAmount)} · REF: ${ref}`,
+          `AUTO-CAPTURA QR: ${channel.toUpperCase()} · ${formatCOP(totalAmount)} · REF: ${ref}`,
           18,
           height - 44
         )
@@ -579,10 +573,22 @@ export function openTransferVerifierModal(totalAmount) {
           height - 20
         )
 
-        capturedDataUrl = canvas.toDataURL('image/jpeg', 0.85)
+        capturedDataUrl = canvas.toDataURL('image/jpeg', 0.88)
+
+        // Detener inmediatamente los tracks de hardware de la cámara
+        if (mediaStream) {
+          try {
+            mediaStream.getTracks().forEach((t) => t.stop())
+          } catch {}
+          mediaStream = null
+        }
+
+        playScannerBeep()
 
         if (video) video.hidden = true
         canvas.hidden = false
+        if (scanLine) scanLine.hidden = true
+        if (btnManual) btnManual.hidden = true
         if (btnRetake) btnRetake.hidden = false
         if (btnSave) btnSave.disabled = false
         if (tsBox && tsVal) {
@@ -590,17 +596,93 @@ export function openTransferVerifierModal(totalAmount) {
           tsBox.hidden = false
         }
         if (statusText) {
-          statusText.textContent = 'Fotografía capturada en <canvas> con sello de fecha y hora.'
+          statusText.textContent = '¡QR detectado! Fotograma capturado automáticamente.'
         }
+      }
+
+      // Si ya existía captura previa
+      if (capturedDataUrl && canvas) {
+        const img = new Image()
+        img.onload = () => {
+          const ctx = canvas.getContext('2d')
+          ctx.drawImage(img, 0, 0, canvas.width, canvas.height)
+        }
+        img.src = capturedDataUrl
+      }
+
+      async function startVideoAnalysis() {
+        hasCapturedFrame = false
+        if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+          if (statusText) {
+            statusText.textContent = 'Cámara no disponible · Modo manual de captura <canvas> activo.'
+          }
+          return
+        }
+
+        try {
+          mediaStream = await navigator.mediaDevices.getUserMedia({
+            video: {
+              facingMode: { ideal: 'environment' },
+              width: { ideal: 640 },
+              height: { ideal: 420 },
+            },
+            audio: false,
+          })
+
+          if (video) {
+            video.srcObject = mediaStream
+            await video.play().catch(() => {})
+          }
+
+          if (statusText) {
+            statusText.textContent = 'Cámara trasera activa · Muestra el QR o comprobante frente al lente'
+          }
+
+          // Bucle de análisis de video en vivo (120ms) sin obturador
+          autoCaptureLoopId = setInterval(async () => {
+            if (hasCapturedFrame || isAnalyzingFrame || !video || video.readyState < 2) return
+            isAnalyzingFrame = true
+            try {
+              if (barcodeDetectorInstance) {
+                const barcodes = await barcodeDetectorInstance.detect(video).catch(() => [])
+                if (barcodes && barcodes.length > 0 && !hasCapturedFrame) {
+                  const detected = barcodes[0].rawValue || 'QR-TRANSFER-DETECTED'
+                  executeCaptureSnapshot(detected)
+                }
+              }
+            } catch {
+              // Ignore frame detection hiccups
+            } finally {
+              isAnalyzingFrame = false
+            }
+          }, 120)
+
+        } catch (err) {
+          if (statusText) {
+            statusText.textContent = 'Permiso de cámara no concedido · Usa el botón de captura manual o referencia.'
+          }
+        }
+      }
+
+      if (!capturedDataUrl) {
+        startVideoAnalysis()
+      }
+
+      btnManual?.addEventListener('click', () => {
+        executeCaptureSnapshot('MANUAL-CAPTURE')
       })
 
       btnRetake?.addEventListener('click', () => {
         capturedDataUrl = null
+        hasCapturedFrame = false
         if (canvas) canvas.hidden = true
         if (video) video.hidden = false
+        if (scanLine) scanLine.hidden = false
+        if (btnManual) btnManual.hidden = false
         if (btnRetake) btnRetake.hidden = true
         if (btnSave) btnSave.disabled = true
         if (tsBox) tsBox.hidden = true
+        startVideoAnalysis()
       })
 
       btnCancel?.addEventListener('click', () => {
@@ -632,3 +714,4 @@ export function openTransferVerifierModal(totalAmount) {
     },
   })
 }
+

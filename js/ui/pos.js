@@ -26,6 +26,10 @@ import {
 } from './hardware.js'
 import { openProductFormModal } from './lots.js'
 import { filterAndRankProducts } from '../utils/search.js'
+import {
+  renderKairoContextualReminderHTML,
+  bindKairoReminderEvents,
+} from './mascot.js'
 
 const PAYMENT_METHODS = [
   { code: 'efectivo', label: 'Efectivo' },
@@ -52,6 +56,9 @@ export function getFilteredPOSProducts(st) {
   return filterAndRankProducts(activeProducts, st.posSearch || '')
 }
 
+
+let saleSubmissionPhase = 'idle' // 'idle' | 'submitting' | 'success' | 'error'
+let searchSequenceId = 0
 
 let inlineHtml5Scanner = null
 let inlineScannerRunning = false
@@ -372,6 +379,8 @@ export function renderPOSViewHTML(st) {
           </div>
         </header>
 
+        ${renderKairoContextualReminderHTML(st)}
+
         <div class="category-filter-bar" role="tablist" aria-label="Filtrar por categoría">
           <button
             type="button"
@@ -570,15 +579,38 @@ export function renderPOSViewHTML(st) {
             </div>
           </div>
 
-          <button
-            type="button"
-            id="btn-pos-submit"
-            class="btn btn-primary btn-block btn-thumb-giant"
-            ${st.cart.length === 0 ? 'disabled' : ''}
-          >
-            ${icon('check', 18)}
-            <span>Cobrar Ahora (${formatCOP(total)}) [F2]</span>
-          </button>
+          ${(() => {
+            let submitBtnText = `Cobrar Ahora (${formatCOP(total)}) [F2]`
+            let submitBtnDisabled = st.cart.length === 0
+            let submitBtnIcon = 'check'
+            let submitBtnClass = 'btn btn-primary btn-block btn-thumb-giant'
+
+            if (saleSubmissionPhase === 'submitting') {
+              submitBtnText = 'Guardando venta...'
+              submitBtnDisabled = true
+              submitBtnIcon = 'clock'
+            } else if (saleSubmissionPhase === 'success') {
+              submitBtnText = 'Venta registrada'
+              submitBtnDisabled = true
+              submitBtnIcon = 'check'
+            } else if (saleSubmissionPhase === 'error') {
+              submitBtnText = `Reintentar cobro (${formatCOP(total)})`
+              submitBtnDisabled = st.cart.length === 0
+              submitBtnIcon = 'refresh'
+            }
+
+            return `
+              <button
+                type="button"
+                id="btn-pos-submit"
+                class="${submitBtnClass}"
+                ${submitBtnDisabled ? 'disabled' : ''}
+              >
+                ${icon(submitBtnIcon, 18)}
+                <span>${submitBtnText}</span>
+              </button>
+            `
+          })()}
 
           ${
             st.lastCompletedSale
@@ -663,7 +695,10 @@ export function bindPOSViewEvents(root, refreshCatalogAndContext) {
     activeKeyboardIndex = -1
   }
 
-  function updateCatalogDom() {
+  function updateCatalogDom(seq = null) {
+    if (seq !== null && seq !== searchSequenceId) {
+      return
+    }
     const st = getState()
     const allFiltered = getFilteredPOSProducts(st)
     const scrollContainer = root.querySelector('.pos-catalog-scroll')
@@ -739,11 +774,12 @@ export function bindPOSViewEvents(root, refreshCatalogAndContext) {
     }
   })
 
-  // Live search without destroying searchInput DOM
+  // Live search without destroying searchInput DOM, guarded by sequence token
   searchInput?.addEventListener('input', (e) => {
+    const seq = ++searchSequenceId
     const st = getState()
     st.posSearch = e.target.value
-    updateCatalogDom()
+    updateCatalogDom(seq)
   })
 
   // Keyboard navigation & desktop Enter add
@@ -837,13 +873,14 @@ export function bindPOSViewEvents(root, refreshCatalogAndContext) {
   })
 
   clearSearchBtn?.addEventListener('click', () => {
+    const seq = ++searchSequenceId
     const st = getState()
     st.posSearch = ''
     if (searchInput) {
       searchInput.value = ''
       searchInput.focus()
     }
-    updateCatalogDom()
+    updateCatalogDom(seq)
     setState({ posSearch: '' }, false)
   })
 
@@ -999,6 +1036,10 @@ export function bindPOSViewEvents(root, refreshCatalogAndContext) {
   root.querySelectorAll('[data-pos-pay]').forEach((btn) => {
     btn.addEventListener('click', () => {
       const method = btn.getAttribute('data-pos-pay')
+      if (typeof localStorage !== 'undefined') {
+        localStorage.setItem('kairo_preferred_payment_method', method)
+      }
+      saleSubmissionPhase = 'idle'
       setState({ paymentMethod: method })
       if (method === 'nequi' || method === 'bancolombia') {
         const st = getState()
@@ -1045,6 +1086,8 @@ export function bindPOSViewEvents(root, refreshCatalogAndContext) {
       showToast('error', err.message || 'No se pudieron consultar las ventas recientes.')
     }
   })
+
+  bindKairoReminderEvents(root)
 }
 
 let isSubmittingSale = false
@@ -1078,6 +1121,7 @@ export async function submitCurrentSale(refreshCatalogAndContext) {
     }
   }
 
+  saleSubmissionPhase = 'submitting'
   isSubmittingSale = true
   if (!currentOperationId) {
     currentOperationId = generateClientOpId()
@@ -1086,7 +1130,7 @@ export async function submitCurrentSale(refreshCatalogAndContext) {
   const btn = document.querySelector('#btn-pos-submit')
   if (btn) {
     btn.disabled = true
-    btn.textContent = 'Procesando transacción...'
+    btn.innerHTML = `${icon('clock', 18)} <span>Guardando venta...</span>`
   }
 
   try {
@@ -1107,6 +1151,10 @@ export async function submitCurrentSale(refreshCatalogAndContext) {
 
     const sale = await registerSaleRequest(payload)
     currentOperationId = null
+    saleSubmissionPhase = 'success'
+    if (btn) {
+      btn.innerHTML = `${icon('check', 18)} <span>Venta registrada</span>`
+    }
 
     setState(
       {
@@ -1126,8 +1174,14 @@ export async function submitCurrentSale(refreshCatalogAndContext) {
 
     showToast('ok', `Venta ${sale.folio} registrada por ${formatCOP(sale.total)}.`)
     openSaleReceiptModal(sale)
+    saleSubmissionPhase = 'idle'
   } catch (err) {
+    saleSubmissionPhase = 'error'
     showToast('error', err.message || 'Error al registrar la venta.')
+    if (btn) {
+      btn.disabled = false
+      btn.innerHTML = `${icon('refresh', 18)} <span>Reintentar cobro (${formatCOP(total)})</span>`
+    }
     setState({})
   } finally {
     isSubmittingSale = false

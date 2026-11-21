@@ -28,7 +28,9 @@ from backend.security import (
 from backend.services import (
     DomainError,
     adjust_lot_inventory,
+    authenticate_google_user,
     authenticate_user,
+    complete_google_store_registration,
     create_category,
     create_lot,
     create_product,
@@ -41,6 +43,7 @@ from backend.services import (
     list_products,
     list_sales,
     list_users,
+    migrate_local_data_to_store,
     register_sale,
     setup_initial_owner,
     update_product,
@@ -203,6 +206,26 @@ class KairoRequestHandler(SimpleHTTPRequestHandler):
                 self._send_json(res, status=200, set_cookie_token=res["token"])
                 return
 
+            # 3b. Autenticación y registro con Google
+            if method == "POST" and path == "/api/auth/google":
+                body = self._read_json_body()
+                ip = self.client_address[0] if self.client_address else ""
+                ua = self.headers.get("User-Agent", "")
+                with transaction() as conn:
+                    res = authenticate_google_user(conn, body, ip, ua)
+                token = res.get("token")
+                self._send_json(res, status=200, set_cookie_token=token if token else None)
+                return
+
+            if method == "POST" and path == "/api/auth/google/complete-registration":
+                body = self._read_json_body()
+                ip = self.client_address[0] if self.client_address else ""
+                ua = self.headers.get("User-Agent", "")
+                with transaction() as conn:
+                    res = complete_google_store_registration(conn, body, ip, ua)
+                self._send_json(res, status=201, set_cookie_token=res["token"])
+                return
+
             # 4. Cierre de sesión
             if method == "POST" and path == "/api/auth/logout":
                 token = self._extract_token()
@@ -220,11 +243,20 @@ class KairoRequestHandler(SimpleHTTPRequestHandler):
                 self._send_json({"user": user})
                 return
 
+            # Migración de datos locales a la base de datos del negocio
+            if method == "POST" and path == "/api/sync/migrate-local":
+                body = self._read_json_body()
+                with transaction() as conn:
+                    user = get_authenticated_user(conn, token)
+                    stats = migrate_local_data_to_store(conn, user, body)
+                self._send_json({"ok": True, "stats": stats}, status=200)
+                return
+
             # Categorías
             if method == "GET" and path == "/api/categories":
                 with readonly_connection() as conn:
-                    get_authenticated_user(conn, token)
-                    cats = list_categories(conn)
+                    user = get_authenticated_user(conn, token)
+                    cats = list_categories(conn, user)
                 self._send_json({"categories": cats})
                 return
 

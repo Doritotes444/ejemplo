@@ -31,7 +31,10 @@ const state = {
   posSearch: '',
   posCategory: 'ALL',
   posVisibleLimit: 60,
-  paymentMethod: 'efectivo',
+  paymentMethod:
+    (typeof localStorage !== 'undefined' &&
+      localStorage.getItem('kairo_preferred_payment_method')) ||
+    'efectivo',
   amountReceived: '',
   saleNotes: '',
   transferVerification: null,
@@ -55,6 +58,9 @@ const state = {
   // Notificación discreta y panel de historial
   toast: null,
   notificationsOpen: false,
+
+  // Recordatorio contextual de Mascota Kairo (descartable por sesión)
+  kairoReminderDismissed: false,
 
   // Selección táctil en POS móvil (a una mano)
   posSelectedProductId: null,
@@ -102,11 +108,20 @@ export function dismissToast() {
   }
 }
 
-export function showToast(type, message, durationMs = 3800, options = {}) {
+export function showToast(type, message, durationMs = null, options = {}) {
   if (toastTimer) {
     clearTimeout(toastTimer)
     toastTimer = null
   }
+
+  // Duración: 6 segundos (6000ms) para informativos o éxito; permanente (0) para errores
+  const effectiveDuration =
+    durationMs !== null && durationMs !== undefined && durationMs !== 3800
+      ? durationMs
+      : type === 'error'
+        ? 0
+        : 6000
+
   state.toast = {
     type,
     message,
@@ -132,14 +147,14 @@ export function showToast(type, message, durationMs = 3800, options = {}) {
     }
   }
 
-  if (durationMs > 0) {
+  if (effectiveDuration > 0) {
     const currentId = state.toast.id
     toastTimer = setTimeout(() => {
       if (state.toast?.id === currentId) {
         state.toast = null
         emitStateChange()
       }
-    }, durationMs)
+    }, effectiveDuration)
   }
 }
 

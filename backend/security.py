@@ -113,14 +113,24 @@ def get_authenticated_user(conn, raw_token: Optional[str]) -> dict:
             s.expires_at,
             s.revoked_at,
             u.id AS user_id,
+            u.store_id,
             u.username,
             u.full_name,
             u.role_code,
             u.is_active,
-            r.name AS role_name
+            u.google_sub,
+            u.google_email,
+            r.name AS role_name,
+            st.store_name,
+            st.nit AS store_nit,
+            st.owner_name AS store_owner_name,
+            st.owner_document AS store_owner_doc,
+            st.address AS store_address,
+            st.neighborhood AS store_neighborhood
         FROM sessions s
         JOIN users u ON u.id = s.user_id
         JOIN roles r ON r.code = u.role_code
+        LEFT JOIN stores st ON st.id = u.store_id
         WHERE s.token_hash = ?
         """,
         (token_hash,),
@@ -139,13 +149,29 @@ def get_authenticated_user(conn, raw_token: Optional[str]) -> dict:
     if row["expires_at"] < now_str:
         raise AuthError("La sesión ha expirado. Inicia sesión nuevamente.", 401)
 
+    store_dict = None
+    if row["store_id"]:
+        store_dict = {
+            "id": row["store_id"],
+            "store_name": row["store_name"] or "Tienda Kairo",
+            "nit": row["store_nit"] or "",
+            "owner_name": row["store_owner_name"] or "",
+            "owner_document": row["store_owner_doc"] or "",
+            "address": row["store_address"] or "",
+            "neighborhood": row["store_neighborhood"] or "",
+        }
+
     return {
         "id": row["user_id"],
+        "store_id": row["store_id"] or "main_store",
         "username": row["username"],
         "full_name": row["full_name"],
         "role": row["role_code"],
         "role_name": row["role_name"],
         "is_active": bool(row["is_active"]),
+        "google_sub": row["google_sub"],
+        "google_email": row["google_email"],
+        "store": store_dict,
     }
 
 
