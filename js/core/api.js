@@ -53,7 +53,27 @@ export async function apiRequest(path, options = {}) {
     config.body = typeof options.body === 'string' ? options.body : JSON.stringify(options.body)
   }
 
-  const response = await fetch(path, config)
+  let response
+  try {
+    response = await fetch(path, config)
+  } catch (networkErr) {
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(
+        new CustomEvent('kairo:backend-lost', {
+          detail: {
+            path,
+            message:
+              'Se perdió la comunicación con el servidor Kairo POS. Tu carrito está protegido; verifica tu conexión o el estado del servicio.',
+          },
+        })
+      )
+    }
+    throw new ApiError(
+      'Sin acceso al servidor Kairo POS. Tu carrito se conserva intacto; reintenta cuando el servidor responda.',
+      503
+    )
+  }
+
   let data = null
   const text = await response.text()
   if (text) {
@@ -65,12 +85,32 @@ export async function apiRequest(path, options = {}) {
   }
 
   if (!response.ok) {
+    if (response.status === 502 || response.status === 503 || response.status === 504) {
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(
+          new CustomEvent('kairo:backend-lost', {
+            detail: {
+              path,
+              message:
+                data?.error ||
+                `El servidor central no está disponible temporalmente (HTTP ${response.status}). Tu carrito está protegido.`,
+            },
+          })
+        )
+      }
+    }
     const errMessage = data?.error || `Error HTTP ${response.status}`
     if (response.status === 401 && path !== '/api/auth/login' && path !== '/api/auth/status') {
       setStoredToken('')
-      window.dispatchEvent(new CustomEvent('kairo:unauthorized'))
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('kairo:unauthorized'))
+      }
     }
     throw new ApiError(errMessage, response.status)
+  }
+
+  if (typeof window !== 'undefined' && path.startsWith('/api/')) {
+    window.dispatchEvent(new CustomEvent('kairo:backend-restored'))
   }
 
   return data

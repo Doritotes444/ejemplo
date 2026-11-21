@@ -14,6 +14,7 @@ export async function fetchUsers() {
       if (res?.users) return res.users
     } catch (err) {
       if (err instanceof ApiError && (err.status === 401 || err.status === 403)) throw err
+      if (getState().backendConnected) return getState().users || []
     }
   }
   return getUsersLocal(getState().user)

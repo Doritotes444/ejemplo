@@ -14,6 +14,7 @@ export async function fetchLots() {
       if (res?.lots) return res.lots
     } catch (err) {
       if (err instanceof ApiError && (err.status === 401 || err.status === 403)) throw err
+      if (getState().backendConnected) return getState().lots || []
     }
   }
   return getEnrichedLots(getState().user)

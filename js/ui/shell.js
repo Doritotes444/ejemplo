@@ -321,14 +321,21 @@ export function renderAppShell(root, { onAuthenticated, onLogout, refreshAll }) 
                 <span>Sin conexión (Carrito protegido)</span>
               </span>
             `
-                : !st.backendConnected
+                : st.backendConnectionLost
                   ? `
+              <span class="status-badge badge-danger" id="conn-status-pill" title="${escapeHTML(st.backendConnectionError || 'Se perdió el acceso al servidor Kairo POS.')}">
+                ${icon('alert', 13)}
+                <span>Sin acceso al servidor</span>
+              </span>
+            `
+                  : !st.backendConnected
+                    ? `
               <span class="status-badge badge-warning" id="conn-status-pill" title="Ejecutando en modo Demo Local en este navegador (ej. GitHub Pages estático sin servidor compartido).">
                 ${icon('info', 13)}
                 <span>Modo Demo Local</span>
               </span>
             `
-                  : `
+                    : `
               <span class="status-badge badge-success hide-on-xs" id="conn-status-pill" title="Conectado en vivo a la base de datos compartida del negocio.">
                 ${icon('check', 13)}
                 <span>En línea</span>
@@ -473,6 +480,22 @@ export function renderAppShell(root, { onAuthenticated, onLogout, refreshAll }) 
             <span class="toast-msg">${escapeHTML(st.toast.message)}</span>
             <button type="button" class="btn-icon btn-icon-subtle" id="btn-close-toast" aria-label="Cerrar notificación">
               ${icon('close', 14)}
+            </button>
+          </div>
+        `
+            : ''
+        }
+
+        ${
+          st.backendConnectionLost
+            ? `
+          <div id="backend-connection-error-banner" class="alert-error" role="alert" style="margin: 8px 16px 0; display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap;">
+            <div>
+              <strong>Error de conexión con el servidor Kairo POS:</strong>
+              <span>${escapeHTML(st.backendConnectionError || 'Se perdió la comunicación con la base de datos central. Tu carrito está protegido; no se registrarán ventas hasta recuperar respuesta del servidor.')}</span>
+            </div>
+            <button type="button" class="btn btn-outline btn-xs" id="btn-retry-backend-conn">
+              Reintentar conexión
             </button>
           </div>
         `
@@ -636,6 +659,12 @@ export function renderAppShell(root, { onAuthenticated, onLogout, refreshAll }) 
   root.querySelector('#btn-header-install-pwa')?.addEventListener('click', async () => {
     const { triggerPWAInstallPrompt } = await import('../app.js')
     await triggerPWAInstallPrompt()
+  })
+
+  root.querySelector('#btn-retry-backend-conn')?.addEventListener('click', async () => {
+    if (typeof refreshAll === 'function') {
+      await refreshAll()
+    }
   })
 
   root.querySelector('#btn-header-notifications')?.addEventListener('click', () => {

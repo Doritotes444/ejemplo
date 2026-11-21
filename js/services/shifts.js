@@ -3,6 +3,7 @@
  */
 
 import { apiRequest, getStoredToken } from '../core/api.js'
+import { getState } from '../state.js'
 
 export async function fetchCashShifts() {
   const token = getStoredToken()
@@ -12,6 +13,12 @@ export async function fetchCashShifts() {
   try {
     return await apiRequest('/api/cash-shifts')
   } catch {
+    if (getState().backendConnected) {
+      return {
+        active_shift: getState().activeShift || null,
+        history: getState().shiftHistory || [],
+      }
+    }
     return { active_shift: null, history: [] }
   }
 }

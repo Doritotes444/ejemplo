@@ -1,0 +1,22 @@
+# render.yaml — Blueprint oficial de despliegue en Render con disco persistente SQLite
+services:
+  - type: web
+    name: kairo-pos-inventario
+    runtime: python
+    plan: starter
+    buildCommand: "python3 -c 'from backend.database import run_migrations; run_migrations()'"
+    startCommand: "python3 backend/server.py"
+    healthCheckPath: /api/health
+    disk:
+      name: kairo-sqlite-data
+      mountPath: /data
+      sizeGB: 1
+    envVars:
+      - key: HOST
+        value: "0.0.0.0"
+      - key: PORT
+        value: "8080"
+      - key: KAIRO_DB_PATH
+        value: "/data/kairo_pos.sqlite3"
+      - key: GOOGLE_CLIENT_ID
+        sync: false

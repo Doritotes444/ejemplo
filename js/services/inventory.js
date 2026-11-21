@@ -14,6 +14,7 @@ export async function fetchInventoryMovements(filters = {}) {
       if (res?.movements) return res.movements
     } catch (err) {
       if (err instanceof ApiError && (err.status === 401 || err.status === 403)) throw err
+      if (getState().backendConnected) return getState().movements || []
     }
   }
   return getInventoryMovements(getState().user)

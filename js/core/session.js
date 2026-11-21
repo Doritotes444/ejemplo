@@ -15,12 +15,23 @@ import { apiRequest, setStoredToken, getStoredToken, ApiError } from './api.js'
  * Conecta con el backend SQLite ACID /api/auth/* con respaldo local en localStorage.
  */
 
+const CONNECTED_ORIGIN_KEY = 'kairo_connected_origin'
+
 export async function fetchAuthStatus() {
+  const currentOrigin = typeof window !== 'undefined' ? window.location.origin : ''
+  const isGithubPages =
+    typeof window !== 'undefined' && window.location.hostname.endsWith('.github.io')
+
   try {
     const res = await apiRequest('/api/auth/status')
     if (res && typeof res.initialized === 'boolean') {
+      try {
+        if (currentOrigin) localStorage.setItem(CONNECTED_ORIGIN_KEY, currentOrigin)
+      } catch {}
       const activeUser = res.user
-      const profile = activeUser?.store || (res.initialized ? getStoredProfileSync() || { store_name: 'Tienda Kairo Central' } : null)
+      const profile =
+        activeUser?.store ||
+        (res.initialized ? getStoredProfileSync() || { store_name: 'Tienda Kairo Central' } : null)
       if (profile) {
         saveStoreProfileSync(profile)
       }
@@ -29,14 +40,39 @@ export async function fetchAuthStatus() {
       }
       return {
         backend_connected: true,
+        backend_lost: false,
         initialized: res.initialized,
         needs_setup: !res.initialized,
         store_profile: profile,
         user: activeUser,
+        google_client_id: res.google_client_id || '',
+        google_oauth_mode: res.google_oauth_mode || 'simulated_test',
       }
     }
   } catch (err) {
-    // Servidor no disponible o modo estático: usar almacenamiento local
+    let wasConnectedHere = false
+    try {
+      wasConnectedHere =
+        Boolean(currentOrigin) && localStorage.getItem(CONNECTED_ORIGIN_KEY) === currentOrigin
+    } catch {}
+    if (!isGithubPages && (wasConnectedHere || (err instanceof ApiError && err.status >= 500))) {
+      const profile = getStoredProfileSync()
+      const activeUser = getActiveSessionSync()
+      return {
+        backend_connected: true,
+        backend_lost: true,
+        backend_error:
+          err.message ||
+          'No se pudo establecer comunicación con el servidor Kairo POS. Verifica que el backend esté activo.',
+        initialized: Boolean(profile),
+        needs_setup: false,
+        store_profile: profile,
+        user: activeUser ? { ...activeUser, store: profile } : null,
+        google_client_id: '',
+        google_oauth_mode: 'simulated_test',
+      }
+    }
+    // Modo demo estático (ej. GitHub Pages): usar almacenamiento local
   }
 
   const profile = getStoredProfileSync()
@@ -46,10 +82,13 @@ export async function fetchAuthStatus() {
   }
   return {
     backend_connected: false,
+    backend_lost: false,
     initialized: Boolean(profile),
     needs_setup: !profile,
     store_profile: profile,
     user: activeUser ? { ...activeUser, store: profile } : null,
+    google_client_id: '',
+    google_oauth_mode: 'simulated_test',
   }
 }
 

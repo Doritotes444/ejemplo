@@ -215,16 +215,54 @@ function openGoogleRegistrationModal(googleProfile, onAuthenticated) {
 }
 
 /**
- * Diálogo de simulación / autenticación oficial con Google.
+ * Diálogo de autenticación oficial con Google (Google Identity Services OAuth 2.0 + Selector de Prueba).
  */
 function openGoogleIdentityPrompt(onAuthenticated) {
+  const st = getState()
+  const clientId =
+    st.googleClientId ||
+    (typeof window !== 'undefined' && window.KAIRO_GOOGLE_CLIENT_ID) ||
+    ''
+  const currentOrigin = typeof window !== 'undefined' ? window.location.origin : ''
+  const isRealGisConfigured = Boolean(clientId)
+
   openDialog({
     title: 'Continuar con Google',
     subtitle: 'Elige tu cuenta de Google para identificarte en Kairo POS de forma segura.',
-    maxWidth: '460px',
+    maxWidth: '480px',
     bodyHTML: `
       <div class="google-auth-chooser">
-        <p class="section-micro-label">Cuentas disponibles en este navegador</p>
+        <div
+          id="google-oauth-mode-banner"
+          data-oauth-mode="${isRealGisConfigured ? 'google_gis_real' : 'simulated_test'}"
+          style="margin-bottom:12px; padding:10px 12px; border-radius:6px; border-left:3.5px solid ${isRealGisConfigured ? 'var(--success)' : 'var(--accent)'}; background:${isRealGisConfigured ? 'var(--success-bg)' : 'var(--bg-elevated)'};"
+        >
+          <div style="display:flex; align-items:center; justify-content:space-between; gap:8px;">
+            <strong style="font-size:var(--text-xs); text-transform:uppercase; color:${isRealGisConfigured ? 'var(--success)' : 'var(--accent)'};">
+              ${isRealGisConfigured ? 'Flujo Real Google OAuth 2.0 (GIS Activo)' : 'Modo Simulación de Prueba (Entorno sin GOOGLE_CLIENT_ID)'}
+            </strong>
+            <span class="status-badge ${isRealGisConfigured ? 'badge-success' : 'badge-neutral'} mono" style="font-size:10px;">
+              ${isRealGisConfigured ? 'GIS OAuth 2.0' : 'TEST-SIM'}
+            </span>
+          </div>
+          <p style="font-size:var(--text-xs); margin-top:4px; color:var(--text-secondary);">
+            ${
+              isRealGisConfigured
+                ? `Cliente OAuth configurado para el origen autorizado ${escapeHTML(currentOrigin)}. Puedes autenticarte con un token JWT real de Google.`
+                : `Para activar el botón oficial de Google Identity Services en producción, define la variable GOOGLE_CLIENT_ID y autoriza el origen JavaScript: ${escapeHTML(currentOrigin)}`
+            }
+          </p>
+        </div>
+
+        ${
+          isRealGisConfigured
+            ? `
+          <div id="google-gis-button-container" style="margin-bottom:12px; display:flex; justify-content:center; min-height:42px;"></div>
+        `
+            : ''
+        }
+
+        <p class="section-micro-label">Cuentas de prueba verificables en este navegador</p>
         <button type="button" class="google-account-tile" data-google-email="ana.rojas@gmail.com" data-google-name="Ana María Rojas" data-google-sub="g_sub_anarojas_01">
           <div class="google-avatar-circle">AR</div>
           <div class="google-account-info">
@@ -262,6 +300,30 @@ function openGoogleIdentityPrompt(onAuthenticated) {
       </div>
     `,
     onMount(modal) {
+      async function processAuthResult(res) {
+        if (res.registered && res.user) {
+          setState({
+            user: res.user,
+            storeProfile: res.user.store,
+            initialized: true,
+          })
+          showToast('ok', `Sesión iniciada con Google (${res.user.full_name})`)
+          await onAuthenticated(res.user)
+        } else if (res.needs_registration) {
+          openGoogleRegistrationModal(res.google_profile, onAuthenticated)
+        }
+      }
+
+      async function triggerGoogleCredentialToken(credentialJwt) {
+        closeDialog()
+        try {
+          const res = await loginWithGooglePayload({ credential: credentialJwt })
+          await processAuthResult(res)
+        } catch (err) {
+          showToast('error', err.message || 'No se pudo verificar la credencial JWT de Google.')
+        }
+      }
+
       async function triggerGoogleLogin(email, name, sub) {
         closeDialog()
         try {
@@ -270,20 +332,46 @@ function openGoogleIdentityPrompt(onAuthenticated) {
             name,
             sub: sub || `g_sub_${email.replace(/[^a-zA-Z0-9]/g, '_')}`,
           })
-
-          if (res.registered && res.user) {
-            setState({
-              user: res.user,
-              storeProfile: res.user.store,
-              initialized: true,
-            })
-            showToast('ok', `Sesión iniciada con Google (${res.user.full_name})`)
-            await onAuthenticated(res.user)
-          } else if (res.needs_registration) {
-            openGoogleRegistrationModal(res.google_profile, onAuthenticated)
-          }
+          await processAuthResult(res)
         } catch (err) {
           showToast('error', err.message || 'No se pudo autenticar con Google.')
+        }
+      }
+
+      if (typeof window !== 'undefined') {
+        window.handleGoogleCredentialResponse = (response) => {
+          if (response?.credential) {
+            triggerGoogleCredentialToken(response.credential)
+          }
+        }
+      }
+
+      if (isRealGisConfigured && typeof window !== 'undefined') {
+        const mountGisBtn = () => {
+          const container = modal.querySelector('#google-gis-button-container')
+          if (window.google?.accounts?.id && container) {
+            window.google.accounts.id.initialize({
+              client_id: clientId,
+              callback: window.handleGoogleCredentialResponse,
+            })
+            window.google.accounts.id.renderButton(container, {
+              theme: 'outline',
+              size: 'large',
+              width: 380,
+              text: 'continue_with',
+            })
+          }
+        }
+        if (window.google?.accounts?.id) {
+          mountGisBtn()
+        } else if (!document.querySelector('#google-gsi-client-script')) {
+          const script = document.createElement('script')
+          script.id = 'google-gsi-client-script'
+          script.src = 'https://accounts.google.com/gsi/client'
+          script.async = true
+          script.defer = true
+          script.onload = mountGisBtn
+          document.head.appendChild(script)
         }
       }
 
@@ -353,8 +441,15 @@ export function renderAuthScreen(container, onAuthenticated) {
           </div>
 
           ${
-            !st.backendConnected
+            st.backendConnectionLost
               ? `
+            <div class="alert-error" id="backend-connection-error-banner" role="alert" style="margin-bottom:14px;">
+              <strong>Sin acceso al servidor Kairo POS:</strong>
+              <span>${escapeHTML(st.backendConnectionError || 'Esta versión conectada perdió acceso al backend central. Verifica tu conexión o el estado del servicio.')}</span>
+            </div>
+          `
+              : !st.backendConnected
+                ? `
             <div class="callout-card" id="static-demo-banner" style="margin-bottom:14px; padding:10px 12px; border-left:3.5px solid var(--warning); background:var(--warning-bg);">
               <strong style="font-size:var(--text-xs); text-transform:uppercase; color:var(--warning);">Entorno Demo Estático (Sin Servidor Compartido)</strong>
               <p style="font-size:var(--text-xs); margin-top:3px; color:var(--text-primary);">
@@ -362,7 +457,7 @@ export function renderAuthScreen(container, onAuthenticated) {
               </p>
             </div>
           `
-              : ''
+                : ''
           }
 
           <!-- Botón Oficial Continuar con Google -->

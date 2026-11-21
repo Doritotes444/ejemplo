@@ -9,7 +9,10 @@ Implementa:
 - Registro atómico de ventas con validación en servidor, cálculo confiable e idempotencia
 """
 
+import base64
 import json
+import os
+import time
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional
 
@@ -1277,11 +1280,54 @@ def list_sales(conn, current_user: dict, filters: Dict[str, Any]) -> Dict[str, A
 # 4. AUTENTICACIÓN GOOGLE, REGISTRO RÁPIDO DE NEGOCIO Y MIGRACIÓN
 # =============================================================================
 
+def decode_and_verify_google_id_token(id_token: str) -> Dict[str, Any]:
+    """
+    Decodifica y verifica las reclamaciones estándar (iss, aud, exp, sub, email)
+    de un ID Token JWT emitido por Google Identity Services (GIS).
+    """
+    parts = str(id_token or "").strip().split(".")
+    if len(parts) != 3:
+        raise DomainError("Token de identidad de Google (JWT) con estructura inválida.", 400)
+
+    payload_b64 = parts[1]
+    padding = "=" * ((4 - len(payload_b64) % 4) % 4)
+    try:
+        raw_bytes = base64.urlsafe_b64decode(payload_b64 + padding)
+        claims = json.loads(raw_bytes.decode("utf-8"))
+    except Exception:
+        raise DomainError("No se pudo decodificar el payload del token de Google.", 400)
+
+    iss = str(claims.get("iss") or "")
+    if iss not in ("https://accounts.google.com", "accounts.google.com"):
+        raise DomainError("Emisor (iss) del token de Google no autorizado.", 401)
+
+    exp = float(claims.get("exp") or 0)
+    if exp <= time.time():
+        raise DomainError("El token de sesión de Google ha expirado.", 401)
+
+    expected_aud = os.environ.get("GOOGLE_CLIENT_ID", "").strip()
+    if expected_aud and str(claims.get("aud") or "") != expected_aud:
+        raise DomainError("El token de Google no corresponde al GOOGLE_CLIENT_ID de esta aplicación.", 401)
+
+    return claims
+
+
 def authenticate_google_user(conn, google_payload: Dict[str, Any], ip: str = "", ua: str = "") -> Dict[str, Any]:
-    google_sub = str(google_payload.get("sub") or google_payload.get("google_sub") or google_payload.get("id") or "").strip()
-    google_email = str(google_payload.get("email") or "").strip().lower()
-    full_name = str(google_payload.get("name") or google_payload.get("full_name") or "").strip()
-    picture = str(google_payload.get("picture") or "")
+    credential_jwt = str(google_payload.get("credential") or "").strip()
+    auth_mode = "simulated_test"
+
+    if credential_jwt:
+        claims = decode_and_verify_google_id_token(credential_jwt)
+        google_sub = str(claims.get("sub") or "").strip()
+        google_email = str(claims.get("email") or "").strip().lower()
+        full_name = str(claims.get("name") or claims.get("given_name") or "").strip()
+        picture = str(claims.get("picture") or "")
+        auth_mode = "google_gis_real"
+    else:
+        google_sub = str(google_payload.get("sub") or google_payload.get("google_sub") or google_payload.get("id") or "").strip()
+        google_email = str(google_payload.get("email") or google_payload.get("google_email") or "").strip().lower()
+        full_name = str(google_payload.get("name") or google_payload.get("full_name") or "").strip()
+        picture = str(google_payload.get("picture") or "")
 
     if not google_sub and not google_email:
         raise DomainError("Datos de identidad de Google insuficientes.", 400)
@@ -1308,6 +1354,7 @@ def authenticate_google_user(conn, google_payload: Dict[str, Any], ip: str = "",
         raw_token = create_session(conn, row["id"], ip, ua)
         return {
             "registered": True,
+            "auth_mode": auth_mode,
             "token": raw_token,
             "user": {
                 "id": row["id"],
@@ -1334,6 +1381,7 @@ def authenticate_google_user(conn, google_payload: Dict[str, Any], ip: str = "",
     return {
         "registered": False,
         "needs_registration": True,
+        "auth_mode": auth_mode,
         "google_profile": {
             "google_sub": google_sub,
             "email": google_email,

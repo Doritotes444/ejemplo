@@ -895,6 +895,139 @@ class KairoSystemTestSuite(unittest.TestCase):
             self.assertEqual(prods_check[0]["available_stock"], 0)
             self.assertEqual(prods_check[0]["expired_stock"], 5)
 
+    def test_10_google_gis_real_jwt_verification_and_persistent_volume_redeploy(self):
+        """
+        Verifica:
+        1. Validación de token JWT real de Google Identity Services (iss, aud, exp, sub, email)
+           y distinción explícita entre auth_mode="google_gis_real" y auth_mode="simulated_test".
+        2. Rechazo de JWT expirado (401) o con audiencia aud distinta a GOOGLE_CLIENT_ID (401).
+        3. Persistencia de ventas, turnos e inventario en volumen SQLite tras simular reinicio y redespliegue.
+        """
+        import base64
+        import json
+        import time
+
+        def make_jwt(payload_dict):
+            header = base64.urlsafe_b64encode(json.dumps({"alg": "RS256", "typ": "JWT"}).encode()).decode().rstrip("=")
+            body = base64.urlsafe_b64encode(json.dumps(payload_dict).encode()).decode().rstrip("=")
+            sig = base64.urlsafe_b64encode(b"google_rsa_signature_mock").decode().rstrip("=")
+            return f"{header}.{body}.{sig}"
+
+        os.environ["GOOGLE_CLIENT_ID"] = "8899001122-kairotest.apps.googleusercontent.com"
+        try:
+            valid_jwt = make_jwt(
+                {
+                    "iss": "https://accounts.google.com",
+                    "aud": "8899001122-kairotest.apps.googleusercontent.com",
+                    "sub": "gis_real_sub_990011",
+                    "email": "comerciante.real@gmail.com",
+                    "name": "Laura Gómez",
+                    "picture": "https://lh3.googleusercontent.com/a/laura",
+                    "exp": int(time.time()) + 3600,
+                }
+            )
+
+            with transaction() as conn:
+                res_first = authenticate_google_user(conn, {"credential": valid_jwt})
+            self.assertFalse(res_first["registered"])
+            self.assertTrue(res_first["needs_registration"])
+            self.assertEqual(res_first["auth_mode"], "google_gis_real")
+            self.assertEqual(res_first["google_profile"]["email"], "comerciante.real@gmail.com")
+
+            # Completar registro de la cuenta nueva autenticada por GIS
+            with transaction() as conn:
+                reg_done = complete_google_store_registration(
+                    conn,
+                    {
+                        "google_sub": "gis_real_sub_990011",
+                        "google_email": "comerciante.real@gmail.com",
+                        "full_name": "Laura Gómez",
+                        "store_name": "Abastos La Colina",
+                        "nit": "901.555.777-9",
+                        "owner_document": "1020304050",
+                        "address": "Calle 138 # 55-10",
+                        "neighborhood": "Colina Campestre",
+                    },
+                )
+            owner_user = reg_done["user"]
+            self.assertEqual(owner_user["store"]["store_name"], "Abastos La Colina")
+
+            # Reingreso con Google GIS JWT -> entra directo con auth_mode == "google_gis_real"
+            with transaction() as conn:
+                res_return = authenticate_google_user(conn, {"credential": valid_jwt})
+            self.assertTrue(res_return["registered"])
+            self.assertEqual(res_return["auth_mode"], "google_gis_real")
+            self.assertEqual(res_return["user"]["id"], owner_user["id"])
+
+            # JWT con audiencia incorrecta -> DomainError 401
+            wrong_aud_jwt = make_jwt(
+                {
+                    "iss": "https://accounts.google.com",
+                    "aud": "otro-client-id.apps.googleusercontent.com",
+                    "sub": "gis_real_sub_990011",
+                    "email": "comerciante.real@gmail.com",
+                    "exp": int(time.time()) + 3600,
+                }
+            )
+            with self.assertRaises(DomainError) as ctx_aud:
+                with transaction() as conn:
+                    authenticate_google_user(conn, {"credential": wrong_aud_jwt})
+            self.assertEqual(ctx_aud.exception.status_code, 401)
+
+            # JWT expirado -> DomainError 401
+            expired_jwt = make_jwt(
+                {
+                    "iss": "https://accounts.google.com",
+                    "aud": "8899001122-kairotest.apps.googleusercontent.com",
+                    "sub": "gis_real_sub_990011",
+                    "email": "comerciante.real@gmail.com",
+                    "exp": int(time.time()) - 120,
+                }
+            )
+            with self.assertRaises(DomainError) as ctx_exp:
+                with transaction() as conn:
+                    authenticate_google_user(conn, {"credential": expired_jwt})
+            self.assertEqual(ctx_exp.exception.status_code, 401)
+        finally:
+            os.environ.pop("GOOGLE_CLIENT_ID", None)
+
+        # Simular registro de producto, turno y venta antes de un reinicio/redespliegue del contenedor
+        with transaction() as conn:
+            prod = create_product(
+                conn,
+                owner_user,
+                {
+                    "name": "Pan Tajado Artesanal",
+                    "sku": "PAN-ART-01",
+                    "unit": "und",
+                    "sale_price": 6500,
+                    "min_stock": 2,
+                    "initial_lot": {"quantity": 10, "unit_cost": 4500},
+                },
+            )
+            shift = open_cash_shift(conn, owner_user, {"opening_cash": 45000})
+            sale = register_sale(
+                conn,
+                owner_user,
+                {
+                    "payment_method": "efectivo",
+                    "items": [{"product_id": prod["id"], "quantity": 2}],
+                    "amount_received": 15000,
+                },
+            )
+
+        # Simular reinicio y redespliegue ejecutando nuevamente run_migrations() sobre el mismo KAIRO_DB_PATH
+        run_migrations()
+
+        with readonly_connection() as conn:
+            persisted_sale = list_sales(conn, owner_user, {})["sales"][0]
+            persisted_prod = list_products(conn, owner_user)[0]
+            persisted_shift = format_shift_detail(conn, owner_user["store_id"], shift["id"])
+            self.assertEqual(persisted_sale["id"], sale["id"])
+            self.assertEqual(persisted_sale["total"], 13000)
+            self.assertEqual(persisted_prod["available_stock"], 8)
+            self.assertEqual(persisted_shift["expected_cash"], 58000)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

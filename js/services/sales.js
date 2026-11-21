@@ -10,7 +10,7 @@ export async function registerSaleRequest(payload) {
   const st = getState()
   const token = getStoredToken()
   if (token || st.backendConnected) {
-    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    if (st.isOnline === false) {
       throw new ApiError(
         'Sin conexión a internet. La venta no se ha guardado aún; tu carrito permanece intacto para reintentar al recuperar red.',
         503
@@ -44,6 +44,9 @@ export async function fetchSales(filters = {}) {
       if (res?.sales) return res
     } catch (err) {
       if (err instanceof ApiError && (err.status === 401 || err.status === 403)) throw err
+      if (getState().backendConnected) {
+        return { sales: getState().sales || [], summary: getState().salesSummary }
+      }
     }
   }
   return getFilteredSalesLocal(filters, getState().user)

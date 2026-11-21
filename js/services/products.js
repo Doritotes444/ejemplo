@@ -15,6 +15,7 @@ export async function fetchCategories() {
       if (res?.categories) return res.categories
     } catch (err) {
       if (err instanceof ApiError && (err.status === 401 || err.status === 403)) throw err
+      if (getState().backendConnected) return getState().categories || []
     }
   }
   const { categories } = await getCatalogWithStock()
@@ -46,6 +47,7 @@ export async function fetchProducts(includeInactive = false) {
       if (res?.products) return res.products
     } catch (err) {
       if (err instanceof ApiError && (err.status === 401 || err.status === 403)) throw err
+      if (getState().backendConnected) return getState().products || []
     }
   }
   const { products } = await getCatalogWithStock()

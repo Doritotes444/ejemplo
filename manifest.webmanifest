@@ -2,8 +2,8 @@
   "name": "Kairo POS & Inventario",
   "short_name": "Kairo POS",
   "description": "Sistema de Punto de Venta (POS), Arqueo de Caja e Inventario por Lotes FEFO/FIFO.",
-  "start_url": "/app/",
-  "scope": "/",
+  "start_url": "./app/",
+  "scope": "./",
   "display": "standalone",
   "orientation": "any",
   "background_color": "#0b0e13",
@@ -12,13 +12,13 @@
   "categories": ["business", "finance", "productivity"],
   "icons": [
     {
-      "src": "/assets/icons/favicon.svg",
+      "src": "./assets/icons/favicon.svg",
       "sizes": "any",
       "type": "image/svg+xml",
       "purpose": "any maskable"
     },
     {
-      "src": "/assets/icons/logo.svg",
+      "src": "./assets/icons/logo.svg",
       "sizes": "512x512",
       "type": "image/svg+xml",
       "purpose": "any"

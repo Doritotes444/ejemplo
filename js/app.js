@@ -131,6 +131,7 @@ async function bootstrap() {
     window.addEventListener('online', () => {
       setState({ isOnline: true })
       showToast('ok', 'Conexión a internet restablecida. Ya puedes registrar ventas con el servidor.')
+      refreshAllData().catch(() => {})
     })
     window.addEventListener('offline', () => {
       setState({ isOnline: false })
@@ -139,16 +140,70 @@ async function bootstrap() {
         'Sin conexión a internet. Tu carrito se conserva intacto; las ventas requieren confirmación del servidor.'
       )
     })
+    window.addEventListener('kairo:backend-lost', (e) => {
+      const cur = getState()
+      if (cur.backendConnected) {
+        const msg =
+          e?.detail?.message ||
+          'Se perdió la comunicación con el servidor Kairo POS. Tu carrito está protegido.'
+        setState({
+          backendConnectionLost: true,
+          backendConnectionError: msg,
+        })
+      }
+    })
+    window.addEventListener('kairo:backend-restored', () => {
+      const cur = getState()
+      if (cur.backendConnectionLost) {
+        setState({
+          backendConnectionLost: false,
+          backendConnectionError: '',
+        })
+      }
+    })
     window.addEventListener('beforeinstallprompt', (e) => {
       e.preventDefault()
       deferredInstallPrompt = e
       setState({ pwaInstallPromptAvailable: true })
     })
 
+    // Sincronización automática multidispositivo al recuperar foco y cada 6s en segundo plano
+    window.addEventListener('focus', () => {
+      const cur = getState()
+      if (cur.user && cur.backendConnected && cur.isOnline !== false) {
+        const activeTag = document.activeElement?.tagName?.toLowerCase() || ''
+        if (
+          activeTag !== 'input' &&
+          activeTag !== 'textarea' &&
+          !document.querySelector('.dialog-backdrop')
+        ) {
+          refreshAllData().catch(() => {})
+        }
+      }
+    })
+
+    setInterval(() => {
+      const cur = getState()
+      if (cur.user && cur.backendConnected && cur.isOnline !== false) {
+        const activeTag = document.activeElement?.tagName?.toLowerCase() || ''
+        if (
+          activeTag !== 'input' &&
+          activeTag !== 'textarea' &&
+          !document.querySelector('.dialog-backdrop')
+        ) {
+          refreshAllData().catch(() => {})
+        }
+      }
+    }, 6000)
+
     if ('serviceWorker' in navigator) {
-      navigator.serviceWorker.register('/sw.js', { scope: '/' }).catch(() => {
+      try {
+        const swUrl = new URL('../sw.js', window.location.href).pathname
+        const swScope = new URL('../', window.location.href).pathname
+        navigator.serviceWorker.register(swUrl, { scope: swScope }).catch(() => {})
+      } catch {
         navigator.serviceWorker.register('../sw.js').catch(() => {})
-      })
+      }
     }
   }
 
@@ -175,6 +230,10 @@ async function bootstrap() {
       {
         booting: false,
         backendConnected: Boolean(status.backend_connected),
+        backendConnectionLost: Boolean(status.backend_lost),
+        backendConnectionError: status.backend_error || '',
+        googleClientId: status.google_client_id || '',
+        googleOAuthMode: status.google_oauth_mode || 'simulated_test',
         initialized: Boolean(status.initialized),
         storeProfile: status.store_profile || null,
         user: modeParam === 'login' ? null : status.user || null,

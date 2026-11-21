@@ -1,0 +1,29 @@
+# fly.toml — Configuración de despliegue en Fly.io con volumen persistente SQLite WAL
+app = "kairo-pos-inventario"
+primary_region = "bog"
+
+[build]
+  dockerfile = "Dockerfile"
+
+[env]
+  HOST = "0.0.0.0"
+  PORT = "8080"
+  KAIRO_DB_PATH = "/data/kairo_pos.sqlite3"
+
+[mounts]
+  source = "kairo_data"
+  destination = "/data"
+
+[http_service]
+  internal_port = 8080
+  force_https = true
+  auto_stop_machines = false
+  auto_start_machines = true
+  min_machines_running = 1
+
+  [[http_service.checks]]
+    grace_period = "10s"
+    interval = "30s"
+    method = "GET"
+    timeout = "5s"
+    path = "/api/health"

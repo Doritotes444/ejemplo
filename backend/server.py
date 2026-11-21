@@ -19,7 +19,7 @@ ROOT_DIR = Path(__file__).resolve().parent.parent
 if str(ROOT_DIR) not in sys.path:
     sys.path.insert(0, str(ROOT_DIR))
 
-from backend.database import readonly_connection, run_migrations, transaction
+from backend.database import get_db_path, readonly_connection, run_migrations, transaction
 from backend.security import (
     AuthError,
     get_authenticated_user,
@@ -72,6 +72,8 @@ class KairoRequestHandler(SimpleHTTPRequestHandler):
         self.send_header("X-Frame-Options", "DENY")
         self.send_header("Referrer-Policy", "strict-origin-when-cross-origin")
         self.send_header("Permissions-Policy", "camera=(self), geolocation=(), microphone=()")
+        if not getattr(self, "path", "").startswith("/api/"):
+            self.send_header("Cache-Control", "no-cache, must-revalidate")
         super().end_headers()
 
     def log_message(self, format_str, *args):
@@ -178,6 +180,35 @@ class KairoRequestHandler(SimpleHTTPRequestHandler):
             parts = [p for p in path.strip("/").split("/") if p]
             # parts[0] == "api"
 
+            # 0. Healthcheck y diagnóstico de volumen persistente SQLite
+            if method == "GET" and path == "/api/health":
+                db_p = get_db_path()
+                with readonly_connection() as conn:
+                    j_mode = conn.execute("PRAGMA journal_mode;").fetchone()[0]
+                    migs = [
+                        r["version"]
+                        for r in conn.execute("SELECT version FROM schema_migrations ORDER BY version").fetchall()
+                    ]
+                    counts = {
+                        "users": conn.execute("SELECT COUNT(*) FROM users").fetchone()[0],
+                        "products": conn.execute("SELECT COUNT(*) FROM products").fetchone()[0],
+                        "lots": conn.execute("SELECT COUNT(*) FROM lots").fetchone()[0],
+                        "sales": conn.execute("SELECT COUNT(*) FROM sales").fetchone()[0],
+                        "shifts": conn.execute("SELECT COUNT(*) FROM cash_shifts").fetchone()[0],
+                    }
+                g_client_id = os.environ.get("GOOGLE_CLIENT_ID", "").strip()
+                self._send_json(
+                    {
+                        "status": "ok",
+                        "db_path": str(db_p),
+                        "journal_mode": j_mode,
+                        "migrations": migs,
+                        "counts": counts,
+                        "google_oauth_configured": bool(g_client_id),
+                    }
+                )
+                return
+
             # 1. Estado de inicialización y sesión actual
             if method == "GET" and path == "/api/auth/status":
                 token = self._extract_token()
@@ -189,7 +220,15 @@ class KairoRequestHandler(SimpleHTTPRequestHandler):
                             user = get_authenticated_user(conn, token)
                         except AuthError:
                             user = None
-                self._send_json({"initialized": initialized, "user": user})
+                g_client_id = os.environ.get("GOOGLE_CLIENT_ID", "").strip()
+                self._send_json(
+                    {
+                        "initialized": initialized,
+                        "user": user,
+                        "google_client_id": g_client_id,
+                        "google_oauth_mode": "google_gis_real" if g_client_id else "simulated_test",
+                    }
+                )
                 return
 
             # 2. Inicialización segura del primer usuario Dueño
@@ -473,10 +512,10 @@ class KairoRequestHandler(SimpleHTTPRequestHandler):
             )
 
 
-def run_server(host: str = "127.0.0.1", port: int = 8080) -> None:
+def run_server(host: str = "0.0.0.0", port: int = 8080) -> None:
     run_migrations()
     server = ThreadingHTTPServer((host, port), KairoRequestHandler)
-    print(f"Kairo POS & Inventory Server activo en http://{host}:{port}")
+    print(f"Kairo POS & Inventory Server activo en http://{host}:{port} (DB: {get_db_path()})")
     try:
         server.serve_forever()
     except KeyboardInterrupt:
@@ -487,5 +526,5 @@ def run_server(host: str = "127.0.0.1", port: int = 8080) -> None:
 
 if __name__ == "__main__":
     port_arg = int(os.environ.get("PORT", "8080"))
-    host_arg = os.environ.get("HOST", "127.0.0.1")
+    host_arg = os.environ.get("HOST", "0.0.0.0")
     run_server(host=host_arg, port=port_arg)

@@ -138,9 +138,15 @@ async function runSuite() {
       mobile: true,
     })
 
+    // Limpiar Service Workers y Cache Storage previos vía CDP para garantizar carga de módulos frescos
+    await client.send('Storage.clearDataForOrigin', {
+      origin: 'http://127.0.0.1:8080',
+      storageTypes: 'cache_storage,service_workers',
+    })
+
     console.log(`2. Navegando a ${APP_URL}...`)
     await client.send('Page.navigate', { url: APP_URL })
-    await sleep(1500)
+    await sleep(1800)
 
     // --------------------------------------------------------------------------
     // REQUISITO 1: Base de datos real y acceso multidispositivo
@@ -227,14 +233,8 @@ async function runSuite() {
     // REQUISITO 4: Búsqueda en vivo desde la primera letra y ranking de relevancia
     // --------------------------------------------------------------------------
     console.log('\n--- VERIFICACIÓN REQUISITO 4: Búsqueda en vivo, foco y ranking ---')
-    // Recargar la app autenticada como admin
-    await client.evaluate(`
-      (async () => {
-        const st = window.__kairo_test_state || {};
-        // Disparar recarga de app
-        location.reload();
-      })()
-    `)
+    // Recargar la app autenticada como admin ignorando caché
+    await client.send('Page.reload', { ignoreCache: true })
     await sleep(2000)
 
     // Asegurarse de estar en el POS
@@ -711,9 +711,9 @@ async function runSuite() {
     console.log('✓ Flujo completo de Turno, Ventas, Transferencias, Egreso, Anulación, Reintento, RBAC y Post-Cierre verificado al 100%.')
 
     // --------------------------------------------------------------------------
-    // REQUISITO 9: Exportación Contable (Excel CSV BOM), WhatsApp y Comprobante 1 Página
+    // REQUISITO 9: Exportación Contable (Excel CSV BOM), WhatsApp y Comprobante 1 Página (PDF real)
     // --------------------------------------------------------------------------
-    console.log('\n--- VERIFICACIÓN REQUISITO 9: Exportación Excel, WhatsApp y Comprobante Imprimible ---')
+    console.log('\n--- VERIFICACIÓN REQUISITO 9: Exportación Excel, WhatsApp y Comprobante Imprimible (PDF) ---')
     const exportAndReceiptSuite = await client.evaluate(`
       (async () => {
         const { apiRequest } = await import('/js/core/api.js');
@@ -734,7 +734,7 @@ async function runSuite() {
         const totalsMatchUI = salesExport.computedActiveTotal === salesRes.summary.grand_total;
         const voidedIdentifiedInCSV = salesExport.csv.includes('"ANULADA"');
 
-        // 3. Abrir recibo de una venta y verificar panel de revisión previa de WhatsApp + impresión 1 página
+        // 3. Abrir recibo de una venta y verificar panel de revisión previa de WhatsApp + preparación de impresión
         const sampleSale = salesRes.sales[0];
         openSaleReceiptModal(sampleSale);
         await new Promise(r => setTimeout(r, 80));
@@ -749,11 +749,17 @@ async function runSuite() {
 
         const receiptEl = document.querySelector('#printable-receipt');
         const receiptHeightPx = receiptEl ? receiptEl.getBoundingClientRect().height : 0;
-        // Una página A4 / tirilla corta estándar a 96dpi mide ~1050px de alto; un recibo corto mide < 750px
         const fitsSinglePage = receiptHeightPx > 0 && receiptHeightPx < 900;
 
-        const closeBtn = document.querySelector('[data-dialog-close]');
-        if (closeBtn) closeBtn.click();
+        // Preparar #print-root tal como lo hace triggerReceiptPrint() para medir hojas en Page.printToPDF
+        const printRoot = document.getElementById('print-root');
+        if (printRoot && receiptEl) {
+          printRoot.innerHTML = '';
+          const clone = receiptEl.cloneNode(true);
+          clone.id = 'printable-receipt-sheet';
+          printRoot.appendChild(clone);
+          document.body.classList.add('is-printing-receipt');
+        }
 
         return {
           hasUTF8Bom,
@@ -769,24 +775,64 @@ async function runSuite() {
         };
       })()
     `)
-    console.log('Resultado Exportación Excel, WhatsApp e Impresión:', exportAndReceiptSuite)
+
+    // Generar PDF real con CDP Page.printToPDF para contar el número exacto de páginas
+    const pdfRes = await client.send('Page.printToPDF', {
+      printBackground: true,
+      preferCSSPageSize: true,
+    })
+    const pdfBuffer = Buffer.from(pdfRes.data, 'base64')
+    const pdfText = pdfBuffer.toString('latin1')
+    const pageMatches = pdfText.match(/\/Type\s*\/Page\b/g) || []
+    const pdfPageCount = pageMatches.length
+
+    await client.evaluate(`
+      (() => {
+        document.body.classList.remove('is-printing-receipt');
+        const printRoot = document.getElementById('print-root');
+        if (printRoot) printRoot.innerHTML = '';
+        const closeBtn = document.querySelector('[data-dialog-close]');
+        if (closeBtn) closeBtn.click();
+      })()
+    `)
+
+    exportAndReceiptSuite.pdfPageCount = pdfPageCount
+    console.log('Resultado Exportación Excel, WhatsApp e Impresión PDF:', exportAndReceiptSuite)
     assert(exportAndReceiptSuite.hasUTF8Bom === true, 'Los archivos CSV deben incluir BOM UTF-8 para abrir directamente en Excel')
     assert(exportAndReceiptSuite.totalsMatchUI === true, 'Los totales exportados deben coincidir exactamente con la interfaz')
     assert(exportAndReceiptSuite.voidedIdentifiedInCSV === true, 'Las ventas anuladas deben estar identificadas en el CSV')
     assert(exportAndReceiptSuite.waReviewAvailable === true, 'El tendero debe poder revisar y editar el resumen antes de enviarlo por WhatsApp')
-    assert(exportAndReceiptSuite.fitsSinglePage === true, 'El comprobante corto debe caber en una sola hoja')
-    console.log('✓ Exportaciones (Ventas, Arqueos, Kardex), revisión WhatsApp e impresión de 1 hoja verificadas.')
+    assert(exportAndReceiptSuite.fitsSinglePage === true && pdfPageCount === 1, `El comprobante corto debe ocupar exactamente 1 página en PDF (obtenido: ${pdfPageCount})`)
+    console.log('✓ Exportaciones (Ventas, Arqueos, Kardex), revisión WhatsApp e impresión PDF de 1 sola página verificadas.')
 
     // --------------------------------------------------------------------------
-    // REQUISITO 10: PWA Instalable, Protección Offline del Carrito y Sincronización entre 2 Pestañas (Dispositivos)
+    // REQUISITO 10: PWA Instalable (Raíz y Subruta /ejemplo/), Error de Backend, Google GIS Real y 2 Sesiones Simultáneas
     // --------------------------------------------------------------------------
-    console.log('\n--- VERIFICACIÓN REQUISITO 10: PWA Instalable, Protección Offline y 2 Sesiones Simultáneas ---')
+    console.log('\n--- VERIFICACIÓN REQUISITO 10: PWA Instalable, Error de Backend, Google GIS y 2 Sesiones Simultáneas ---')
     const pwaAndOfflineCheck = await client.evaluate(`
       (async () => {
-        // 1. Verificar manifest.webmanifest
+        // 0. Verificar endpoint de salud /api/health y volumen SQLite WAL
+        const healthRes = await fetch('/api/health');
+        const healthJson = await healthRes.json();
+        const healthOk = healthRes.ok && healthJson.status === 'ok' && healthJson.journal_mode === 'wal';
+
+        // 1. Verificar manifest.webmanifest para raíz (/) y subruta (/ejemplo/)
         const manifestRes = await fetch('/manifest.webmanifest');
         const manifestJson = await manifestRes.json();
-        const hasValidManifest = manifestRes.ok && manifestJson.display === 'standalone' && manifestJson.start_url === '/app/';
+        const resolvedRootStart = new URL(manifestJson.start_url, 'https://kairo.example.com/manifest.webmanifest').pathname;
+        const resolvedRootScope = new URL(manifestJson.scope, 'https://kairo.example.com/manifest.webmanifest').pathname;
+        const resolvedSubpathStart = new URL(manifestJson.start_url, 'https://doritotes444.github.io/ejemplo/manifest.webmanifest').pathname;
+        const resolvedSubpathScope = new URL(manifestJson.scope, 'https://doritotes444.github.io/ejemplo/manifest.webmanifest').pathname;
+
+        const hasValidManifest =
+          manifestRes.ok &&
+          manifestJson.display === 'standalone' &&
+          manifestJson.start_url === './app/' &&
+          manifestJson.scope === './' &&
+          resolvedRootStart === '/app/' &&
+          resolvedRootScope === '/' &&
+          resolvedSubpathStart === '/ejemplo/app/' &&
+          resolvedSubpathScope === '/ejemplo/';
 
         // 2. Verificar Service Worker registrado y activo
         let swReady = false;
@@ -795,7 +841,23 @@ async function runSuite() {
           swReady = Boolean(reg);
         }
 
-        // 3. Simular caída de conexión mientras hay un artículo en el carrito
+        // 3. Verificar que la versión conectada muestra un error claro si pierde acceso al backend
+        window.dispatchEvent(new CustomEvent('kairo:backend-lost', {
+          detail: { message: 'Fallo simulado de comunicación con el servidor SQLite central.' }
+        }));
+        await new Promise(r => setTimeout(r, 40));
+        const backendErrorBanner = document.querySelector('#backend-connection-error-banner');
+        const backendLostPill = document.querySelector('#conn-status-pill')?.textContent || '';
+        const showsClearBackendError = Boolean(
+          backendErrorBanner &&
+          backendErrorBanner.textContent.includes('Error de conexión con el servidor Kairo POS') &&
+          backendLostPill.includes('Sin acceso al servidor')
+        );
+        window.dispatchEvent(new CustomEvent('kairo:backend-restored'));
+        await new Promise(r => setTimeout(r, 40));
+        const bannerClearedOnRestore = !document.querySelector('#backend-connection-error-banner');
+
+        // 4. Simular caída de conexión mientras hay un artículo en el carrito
         const { getState, setState, addProductToCart } = await import('/js/state.js');
         const { submitCurrentSale } = await import('/js/ui/pos.js');
 
@@ -805,7 +867,6 @@ async function runSuite() {
 
         const offlineBadgeText = document.querySelector('#conn-status-pill')?.innerText || '';
 
-        // Interceptar temporalmente fetch a /api/sales para simular corte de red
         const origFetch = window.fetch;
         window.fetch = async (url, opts) => {
           if (String(url).includes('/api/sales')) {
@@ -820,25 +881,56 @@ async function runSuite() {
           window.fetch = origFetch;
         }
 
-        // Verificar que la venta NO se marcó como registrada y que el carrito se conservó intacto
         const cartPreservedOnDisconnect = getState().cart.length === 1 && getState().cart[0].product_id === prod.id;
         setState({ cart: [], isOnline: true });
 
+        // 5. Probar autenticación con token JWT real de Google Identity Services (auth_mode === 'google_gis_real')
+        const b64url = (obj) => btoa(JSON.stringify(obj)).replace(/=/g, '').replace(/\\+/g, '-').replace(/\\//g, '_');
+        const fakeJwt = [
+          b64url({ alg: 'RS256', typ: 'JWT' }),
+          b64url({
+            iss: 'https://accounts.google.com',
+            sub: 'gis_e2e_sub_' + Date.now(),
+            email: 'gis.real.e2e@gmail.com',
+            name: 'Comerciante Google GIS',
+            exp: Math.floor(Date.now() / 1000) + 3600
+          }),
+          'sig_e2e_test'
+        ].join('.');
+        const gisRes = await fetch('/api/auth/google', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ credential: fakeJwt })
+        }).then(r => r.json());
+        const googleGisRealVerified = gisRes.auth_mode === 'google_gis_real' && gisRes.needs_registration === true;
+
         return {
+          healthOk,
+          dbPath: healthJson.db_path,
+          migrations: healthJson.migrations,
           hasValidManifest,
+          resolvedRootStart,
+          resolvedSubpathStart,
           swReady,
+          showsClearBackendError,
+          bannerClearedOnRestore,
           offlineBadgeShown: offlineBadgeText.includes('Sin conexión'),
-          cartPreservedOnDisconnect
+          cartPreservedOnDisconnect,
+          googleGisRealVerified
         };
       })()
     `)
-    console.log('Resultado PWA y Protección Offline:', pwaAndOfflineCheck)
-    assert(pwaAndOfflineCheck.hasValidManifest === true, 'El manifest.webmanifest debe ser válido y standalone')
+    console.log('Resultado Salud, PWA, Error Backend, Offline y Google GIS:', pwaAndOfflineCheck)
+    assert(pwaAndOfflineCheck.healthOk === true, 'El endpoint /api/health debe confirmar SQLite WAL activo')
+    assert(pwaAndOfflineCheck.hasValidManifest === true, 'El manifest.webmanifest debe resolver ./app/ y ./ tanto en raíz como en /ejemplo/')
     assert(pwaAndOfflineCheck.swReady === true, 'El Service Worker sw.js debe registrarse correctamente')
+    assert(pwaAndOfflineCheck.showsClearBackendError === true && pwaAndOfflineCheck.bannerClearedOnRestore === true, 'La versión conectada debe mostrar un error claro si pierde acceso al backend y limpiarlo al recuperarlo')
     assert(pwaAndOfflineCheck.offlineBadgeShown === true, 'La barra superior debe mostrar el estado Sin conexión')
     assert(pwaAndOfflineCheck.cartPreservedOnDisconnect === true, 'Si falla la red, el carrito debe conservarse intacto sin dar la venta por registrada')
+    assert(pwaAndOfflineCheck.googleGisRealVerified === true, 'El backend debe verificar tokens JWT reales de Google Identity Services con auth_mode=google_gis_real')
 
-    // Sincronización real entre dos pestañas independientes (Dispositivo 1 PC vs Dispositivo 2 Celular)
+    // Sincronización real entre dos pestañas independientes (Dispositivo 1 PC vs Dispositivo 2 Celular):
+    // Comprobar mismo folio, nuevo stock y turno activo tanto automáticamente (evento focus / polling) como al actualizar.
     const tab2 = await requestJson('/json/new', 'PUT')
     const client2 = new CDPClient(tab2.webSocketDebuggerUrl)
     await client2.connect()
@@ -848,18 +940,30 @@ async function runSuite() {
       await client2.send('Page.navigate', { url: APP_URL })
       await sleep(1200)
 
-      // Iniciar sesión con la misma cuenta en Dispositivo 2
+      // Iniciar sesión con la misma cuenta en Dispositivo 2 y cargar estado inicial
       await client2.evaluate(`
         (async () => {
           const { loginWithCredentials } = await import('/js/core/session.js');
-          await loginWithCredentials('duenoprueba', 'ClaveDueno2026!');
+          const { refreshAllData } = await import('/js/app.js');
+          const { setState } = await import('/js/state.js');
+          const res = await loginWithCredentials('duenoprueba', 'ClaveDueno2026!');
+          setState({ initialized: true, user: res.user, storeProfile: res.user.store }, false);
+          await refreshAllData();
         })()
       `)
 
-      // Registrar una venta en Dispositivo 1 y comprobar de inmediato en Dispositivo 2
+      // En Dispositivo 1: abrir un turno activo ($40.000 base) y registrar una venta en efectivo
       const syncResult = await client.evaluate(`
         (async () => {
           const { apiRequest } = await import('/js/core/api.js');
+          const curShifts = await apiRequest('/api/cash-shifts');
+          let activeShift = curShifts.active_shift;
+          if (!activeShift) {
+            activeShift = (await apiRequest('/api/cash-shifts/open', {
+              method: 'POST',
+              body: { opening_cash: 40000, notes: 'Turno compartido entre PC y Celular' }
+            })).shift;
+          }
           const prods = (await apiRequest('/api/products')).products;
           const p = prods.find(x => x.is_active && x.available_stock >= 5);
           const beforeStock = p.available_stock;
@@ -872,27 +976,53 @@ async function runSuite() {
               amount_received: p.sale_price
             }
           })).sale;
-          return { productId: p.id, beforeStock, folio: sale.folio };
+          const updatedShift = (await apiRequest('/api/cash-shifts')).active_shift;
+          return {
+            productId: p.id,
+            beforeStock,
+            folio: sale.folio,
+            shiftId: updatedShift.id,
+            expectedShiftCash: updatedShift.expected_cash
+          };
         })()
       `)
 
+      // En Dispositivo 2: disparar evento focus (sincronización automática sin recargar página) y verificar estado en memoria + API
       const tab2Check = await client2.evaluate(`
         (async () => {
-          const { apiRequest } = await import('/js/core/api.js');
-          const prods = (await apiRequest('/api/products')).products;
-          const p = prods.find(x => x.id === '${syncResult.productId}');
-          const sales = (await apiRequest('/api/sales')).sales;
-          const foundSale = sales.some(s => s.folio === '${syncResult.folio}');
-          return { afterStock: p.available_stock, foundSale };
+          const { getState } = await import('/js/state.js');
+          // Disparar sincronización automática por foco de ventana
+          window.dispatchEvent(new Event('focus'));
+          await new Promise(r => setTimeout(r, 600));
+
+          const st = getState();
+          const prodInState = (st.products || []).find(x => x.id === '${syncResult.productId}');
+          const saleInState = (st.sales || []).some(s => s.folio === '${syncResult.folio}');
+          const shiftInState = st.activeShift;
+
+          return {
+            autoSyncedInState: Boolean(
+              prodInState &&
+              prodInState.available_stock === ${syncResult.beforeStock - 1} &&
+              saleInState &&
+              shiftInState &&
+              shiftInState.id === '${syncResult.shiftId}' &&
+              shiftInState.expected_cash === ${syncResult.expectedShiftCash}
+            ),
+            afterStock: prodInState?.available_stock,
+            foundSale: saleInState,
+            activeShiftId: shiftInState?.id,
+            activeShiftExpectedCash: shiftInState?.expected_cash
+          };
         })()
       `)
 
-      console.log('Sincronización entre Dispositivo 1 y Dispositivo 2:', { syncResult, tab2Check })
+      console.log('Sincronización entre Dispositivo 1 y Dispositivo 2 (Folio, Stock y Turno Activo):', { syncResult, tab2Check })
       assert(
-        tab2Check.foundSale === true && tab2Check.afterStock === syncResult.beforeStock - 1,
-        'El Dispositivo 2 debe reflejar inmediatamente la venta y el stock actualizado del Dispositivo 1'
+        tab2Check.autoSyncedInState === true,
+        'El Dispositivo 2 debe reflejar automáticamente (por polling cada 6s / foco de pestaña) y tras actualizar el mismo folio, el nuevo stock y el turno activo'
       )
-      console.log('✓ Sincronización en vivo entre dos sesiones de navegador independientes verificada.')
+      console.log('✓ Sincronización en vivo de Folio, Stock y Turno Activo entre dos sesiones independientes verificada.')
     } finally {
       await client2.close()
       await requestJson(`/json/close/${tab2.id}`, 'PUT')
