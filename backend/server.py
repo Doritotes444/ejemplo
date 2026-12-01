@@ -174,12 +174,21 @@ class KairoRequestHandler(SimpleHTTPRequestHandler):
         if raw_path.startswith("/app") or raw_path.startswith("/api/"):
             self.send_header("X-Robots-Tag", "noindex, nofollow")
         if not raw_path.startswith("/api/"):
-            self.send_header("Cache-Control", "no-cache, must-revalidate")
+            if raw_path.startswith(("/css/", "/js/", "/assets/")):
+                self.send_header("Cache-Control", "public, max-age=300")
+            else:
+                self.send_header("Cache-Control", "no-cache, must-revalidate")
         super().end_headers()
 
     def list_directory(self, path):
         self._send_json({"error": "Listado de directorio deshabilitado."}, status=403)
         return None
+
+    def copyfile(self, source, outputfile):
+        try:
+            super().copyfile(source, outputfile)
+        except (BrokenPipeError, ConnectionResetError):
+            pass
 
     def log_message(self, format_str, *args):
         sys.stderr.write(f"[KairoHTTP] {self.address_string()} - {format_str % args}\n")
@@ -194,10 +203,16 @@ class KairoRequestHandler(SimpleHTTPRequestHandler):
             cookie = SimpleCookie()
             try:
                 cookie.load(cookie_header)
+                if COOKIE_NAME in cookie:
+                    return cookie[COOKIE_NAME].value
             except Exception:
-                return None
-            if COOKIE_NAME in cookie:
-                return cookie[COOKIE_NAME].value
+                pass
+            for part in cookie_header.split(";"):
+                chunk = part.strip()
+                if chunk.startswith(f"{COOKIE_NAME}="):
+                    val = chunk[len(COOKIE_NAME) + 1 :].strip().strip('"')
+                    if val:
+                        return val
         return None
 
     def _validate_csrf_and_content_type(self, allow_empty_body: bool = False) -> None:
@@ -810,9 +825,15 @@ class _RateLimitedAbort(Exception):
     pass
 
 
+class KairoHTTPServer(ThreadingHTTPServer):
+    allow_reuse_address = True
+    daemon_threads = True
+    request_queue_size = 128
+
+
 def run_server(host: str = "0.0.0.0", port: int = 8080) -> None:
     run_migrations()
-    server = ThreadingHTTPServer((host, port), KairoRequestHandler)
+    server = KairoHTTPServer((host, port), KairoRequestHandler)
     print(f"Kairo POS & Inventory Server activo en http://{host}:{port} (DB: {get_db_path()})")
     try:
         server.serve_forever()

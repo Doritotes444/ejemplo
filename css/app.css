@@ -2744,9 +2744,9 @@ select[aria-invalid="true"] {
     position: fixed;
     left: 0;
     right: 0;
-    bottom: 64px;
+    bottom: 0;
     top: 52px;
-    z-index: 60;
+    z-index: 70;
     width: 100%;
     max-width: none;
     height: auto;
@@ -2773,7 +2773,7 @@ select[aria-invalid="true"] {
     left: 0;
     right: 0;
     bottom: 0;
-    z-index: 65;
+    z-index: 55;
     height: 64px;
     padding: 0 8px;
     background-color: var(--bg-surface);
@@ -4049,7 +4049,7 @@ select[aria-invalid="true"] {
     height: 62px;
     padding: 4px 6px;
     border-radius: 20px;
-    z-index: 120;
+    z-index: 55;
   }
 
   .app-main {
@@ -4058,6 +4058,11 @@ select[aria-invalid="true"] {
 
   .keyboard-open .app-bottom-nav {
     display: none !important;
+  }
+
+  .pos-mobile-selection-tray {
+    bottom: calc(80px + env(safe-area-inset-bottom));
+    z-index: 62;
   }
 
   /* Grilla 2 columnas en móvil para ver 4-6 productos sin scroll infinito */
@@ -4086,8 +4091,36 @@ select[aria-invalid="true"] {
   }
 
   .pos-ticket-panel.mobile-drawer-open {
-    padding-bottom: max(14px, env(safe-area-inset-bottom));
+    top: 52px;
+    bottom: 0;
+    z-index: 70;
+    padding-bottom: max(16px, env(safe-area-inset-bottom));
   }
+
+  .mobile-only-user-pill {
+    display: none !important;
+  }
+
+  .kairo-reminder-bar {
+    margin: 0 0 10px 0 !important;
+    max-width: none !important;
+    width: 100% !important;
+  }
+
+  .app-frame,
+  .app-content-column {
+    overflow-x: clip;
+  }
+}
+
+.toast-notification {
+  position: fixed;
+  z-index: 950;
+}
+
+.toast-notification.toast-critical-slot {
+  bottom: 76px;
+  z-index: 960;
 }
 
 /* Impresión térmica real 58mm / 80mm sin bloques negros sólidos */

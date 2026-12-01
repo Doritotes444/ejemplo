@@ -11,9 +11,17 @@
  * - Respeta prefers-reduced-motion, prefers-reduced-transparency, ajuste manual y Page Visibility.
  */
 
-import { getUISettingsSync } from './localStore.js'
-
 const SVG_CONTAINER_ID = 'kairo-liquid-glass-svg-defs'
+const UI_SETTINGS_KEY = 'kairo_ui_settings'
+
+function readGlassUISettings() {
+  try {
+    const raw = localStorage.getItem(UI_SETTINGS_KEY)
+    return raw ? JSON.parse(raw) : {}
+  } catch {
+    return {}
+  }
+}
 
 let initialized = false
 let activeTier = 'balanced'
@@ -188,12 +196,7 @@ export function resolveOptimalGlassTier() {
   const reducedTransparencyOS =
     window.matchMedia?.('(prefers-reduced-transparency: reduce)')?.matches || false
 
-  let ui = {}
-  try {
-    ui = getUISettingsSync()
-  } catch {
-    ui = {}
-  }
+  const ui = readGlassUISettings()
 
   const reducedTransparency = Boolean(ui.reducedTransparency || reducedTransparencyOS)
   if (typeof document !== 'undefined') {

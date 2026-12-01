@@ -17,9 +17,9 @@
   /* Tema claro — tinte translúcido calibrado para contraste >= 4.5:1 */
   --lg-tint-bar: rgba(250, 251, 250, 0.78);
   --lg-tint-dock: rgba(252, 253, 252, 0.76);
-  --lg-tint-modal: rgba(255, 255, 255, 0.88);
-  --lg-tint-drawer: rgba(252, 253, 252, 0.88);
-  --lg-tint-toast: rgba(255, 255, 255, 0.9);
+  --lg-tint-modal: rgba(255, 255, 255, 0.94);
+  --lg-tint-drawer: rgba(252, 253, 252, 0.92);
+  --lg-tint-toast: rgba(255, 255, 255, 0.94);
   --lg-tint-showcase: rgba(255, 255, 255, 0.42);
 
   --lg-rim-border: rgba(17, 23, 20, 0.14);
@@ -34,11 +34,11 @@
 
 html[data-theme="dark"] {
   /* Tema oscuro — profundidad de vidrio ahumado con contraste >= 6:1 */
-  --lg-tint-bar: rgba(14, 19, 29, 0.76);
-  --lg-tint-dock: rgba(16, 22, 34, 0.74);
-  --lg-tint-modal: rgba(17, 23, 35, 0.86);
-  --lg-tint-drawer: rgba(16, 22, 34, 0.88);
-  --lg-tint-toast: rgba(18, 25, 38, 0.9);
+  --lg-tint-bar: rgba(14, 19, 29, 0.78);
+  --lg-tint-dock: rgba(16, 22, 34, 0.76);
+  --lg-tint-modal: rgba(17, 23, 35, 0.92);
+  --lg-tint-drawer: rgba(16, 22, 34, 0.92);
+  --lg-tint-toast: rgba(18, 25, 38, 0.94);
   --lg-tint-showcase: rgba(18, 26, 40, 0.38);
 
   --lg-rim-border: rgba(226, 238, 255, 0.16);
@@ -51,7 +51,7 @@ html[data-theme="dark"] {
   --lg-solid-fallback: var(--bg-surface);
 }
 
-/* Base común de las 7 capas en superficies ópticas selectivas */
+/* Base común de las 7 capas en superficies ópticas selectivas (sin alterar position fixed/sticky/absolute) */
 .liquid-glass-bar,
 .liquid-glass-dock,
 .liquid-glass-modal,
@@ -59,13 +59,17 @@ html[data-theme="dark"] {
 .liquid-glass-toast,
 .liquid-glass-surface,
 .liquid-glass-showcase {
-  position: relative;
   isolation: isolate;
   border: 1px solid var(--lg-rim-border);
   box-shadow:
     inset 0 1px 0 var(--lg-rim-highlight),
     inset 0 -1px 0 var(--lg-rim-inner-bottom),
     var(--lg-ambient-shadow);
+}
+
+.liquid-glass-modal,
+.liquid-glass-drawer {
+  position: relative;
 }
 
 /* Capa 4 (Reflejo especular direccional) + Capa 5 (Rim Fresnel perimetral) */

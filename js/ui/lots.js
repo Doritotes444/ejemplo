@@ -1833,14 +1833,22 @@ export function bindInventoryViewEvents(root, refreshAll) {
     openCreateLotModal(null, refreshAll)
   })
 
-  root.querySelector('#kardex-filter-form')?.addEventListener('submit', async (e) => {
-    e.preventDefault()
+  const applyKardexFilters = async () => {
     const filters = {
       product_id: root.querySelector('#kardex-prod-filter')?.value || 'ALL',
       movement_type: root.querySelector('#kardex-type-filter')?.value || 'ALL',
       date_from: root.querySelector('#kardex-date-from')?.value || '',
       date_to: root.querySelector('#kardex-date-to')?.value || '',
     }
+    setState(
+      {
+        kardexProductFilter: filters.product_id,
+        kardexTypeFilter: filters.movement_type,
+        kardexDateFrom: filters.date_from,
+        kardexDateTo: filters.date_to,
+      },
+      false
+    )
     try {
       const movements = await fetchInventoryMovements(filters)
       setState({
@@ -1853,7 +1861,20 @@ export function bindInventoryViewEvents(root, refreshAll) {
     } catch (err) {
       showToast('error', err.message || 'No se pudo filtrar el Kardex.')
     }
+  }
+
+  root.querySelector('#kardex-filter-form')?.addEventListener('submit', async (e) => {
+    e.preventDefault()
+    await applyKardexFilters()
   })
+
+  ;['#kardex-prod-filter', '#kardex-type-filter', '#kardex-date-from', '#kardex-date-to'].forEach(
+    (sel) => {
+      root.querySelector(sel)?.addEventListener('change', () => {
+        applyKardexFilters()
+      })
+    }
+  )
 
   root.querySelector('#btn-kardex-clear')?.addEventListener('click', async () => {
     try {

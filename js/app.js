@@ -94,7 +94,13 @@ export async function refreshAllData(options = {}) {
 
     setState(patch, false)
     const cartAdjusted = syncCartWithProducts(products)
-    setState({ cart: getState().cart }, true)
+    const activeEl = typeof document !== 'undefined' ? document.activeElement : null
+    const activeTag = activeEl?.tagName?.toLowerCase() || ''
+    const isEditingFormInput =
+      Boolean(options.preserveFormFocus) &&
+      (activeTag === 'input' || activeTag === 'textarea' || activeTag === 'select') &&
+      Boolean(activeEl?.closest?.('form'))
+    setState({ cart: getState().cart }, !isEditingFormInput)
 
     if (cartAdjusted) {
       showToast(
@@ -300,8 +306,9 @@ async function bootstrap() {
     }
   }
 
-  initRouter(() => {
-    refreshAllData({ force: true }).catch(() => {})
+  initRouter((route) => {
+    if (route === 'settings') return
+    refreshAllData({ force: true, preserveFormFocus: true }).catch(() => {})
   })
   bindKeyboardShortcuts(() => refreshAllData({ force: true }))
 
