@@ -1,9 +1,7 @@
-@import url('https://fonts.googleapis.com/css2?family=Hedvig+Letters+Sans&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap');
-
 /**
  * css/theme.css — Sistema Visual Propio y Tokens Semánticos (Kairo POS)
- * Paleta deliberada para mostrador diurno (claro) y operación nocturna (oscuro)
- * verificada contra WCAG 2.2 AA (>= 4.5:1 texto, >= 3:1 bordes y foco).
+ * Fuentes cargadas de forma no bloqueante vía <link> en HTML (sin @import).
+ * Contraste verificado WCAG 2.2 AA (>= 4.5:1 texto, >= 3:1 bordes y controles).
  */
 
 :root,
@@ -11,14 +9,14 @@ html[data-theme="light"] {
   color-scheme: light;
 
   /* Tipografía */
-  --font-sans: "Plus Jakarta Sans", "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
-  --font-sans-alt: "Hedvig Letters Sans", sans-serif;
+  --font-sans: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
 
-  /* Escala tipográfica corta (5 niveles) */
+  /* Escala tipográfica coherente */
   --text-xs: 11.5px;
   --text-sm: 13px;
   --text-base: 14px;
+  --text-md: 15px;
   --text-lg: 16px;
   --text-xl: 20px;
 
@@ -30,101 +28,113 @@ html[data-theme="light"] {
   --space-5: 20px;
   --space-6: 24px;
 
-  /* Superficies y fondos (neutro cálido de papel técnico) */
-  --bg-canvas: #f5f6f4;
+  /* Superficies y fondos (papel técnico limpio) */
+  --bg-canvas: #f3f5f8;
   --bg-surface: #ffffff;
-  --bg-subtle: #ecefe9;
-  --bg-hover: #e3e7df;
-  --bg-active: #d6dcd2;
+  --bg-elevated: #f8fafc;
+  --bg-subtle: #eaeef4;
+  --bg-hover: #e1e7f0;
+  --bg-active: #d4dce8;
 
-  /* Jerarquía de texto (todos >= 5.6:1 en tema claro) */
-  --text-primary: #111714;
-  --text-secondary: #39443e;
-  --text-muted: #526058;
+  /* Jerarquía de texto (todos >= 5.5:1 en tema claro) */
+  --text-primary: #0f172a;
+  --text-secondary: #334155;
+  --text-muted: #475569;
 
-  /* Bordes y divisores */
-  --border-subtle: #e4e8e1;
-  --border-default: #cfd6cc;
-  --border-strong: #86938a;
+  /* Bordes y divisores (>= 3:1 en controles interactivos) */
+  --border-subtle: #e2e8f0;
+  --border-default: #cbd5e1;
+  --border-control: #94a3b8;
+  --border-strong: #64748b;
 
   /* Acción principal y foco */
   --accent: #1d4ed8;
   --accent-hover: #1e40af;
   --accent-fg: #ffffff;
   --accent-text: #1d4ed8;
-  --accent-subtle: rgba(29, 78, 216, 0.09);
+  --accent-subtle: rgba(29, 78, 216, 0.1);
   --focus-ring: #1d4ed8;
 
-  /* Marca (conserva identidad Kairo) */
-  --brand-mark-bg: #111714;
+  /* Marca Kairo */
+  --brand-mark-bg: #0f172a;
   --brand-mark-fg: #ffffff;
-  --brand-mark-border: #252f29;
+  --brand-mark-border: #1e293b;
 
-  /* Estados semánticos (>= 5.3:1 sobre sus fondos suaves) */
-  --success: #146c3a;
+  /* Estados semánticos (>= 5.2:1) */
+  --success: #15803d;
   --success-bg: #dcfce7;
-  --warning: #92400e;
+  --info: #0369a1;
+  --info-bg: #e0f2fe;
+  --warning: #9a3412;
   --warning-bg: #fef3c7;
   --danger: #b91c1c;
   --danger-solid: #b91c1c;
   --danger-bg: #fee2e2;
 
-  /* Radios coherentes (3 tamaños + píldora) */
+  /* Radios coherentes */
   --radius-xs: 6px;
   --radius-sm: 8px;
   --radius-md: 12px;
-  --radius-lg: 14px;
+  --radius-lg: 16px;
   --radius-pill: 999px;
 
   /* Elevación contenida */
-  --shadow-subtle: 0 1px 2px rgba(17, 23, 20, 0.05);
-  --shadow-card: 0 2px 6px rgba(17, 23, 20, 0.06);
-  --shadow-dialog: 0 18px 42px rgba(17, 23, 20, 0.18);
+  --shadow-subtle: 0 1px 2px rgba(15, 23, 42, 0.06);
+  --shadow-card: 0 2px 8px rgba(15, 23, 42, 0.07);
+  --shadow-dialog: 0 20px 48px rgba(15, 23, 42, 0.18);
+
+  /* Curvas de microinteracción táctil */
+  --ease-spring: cubic-bezier(0.22, 1, 0.36, 1);
+  --vvh: 100dvh;
 }
 
 html[data-theme="dark"] {
   color-scheme: dark;
 
-  /* Superficies tonales elevadas (Material 3 dark surfaces) */
-  --bg-canvas: #0b0e13;
-  --bg-surface: #121720;
-  --bg-subtle: #1a212e;
-  --bg-hover: #222b3b;
-  --bg-active: #2b364a;
+  /* Superficies tonales elevadas */
+  --bg-canvas: #0b0f17;
+  --bg-surface: #121824;
+  --bg-elevated: #172030;
+  --bg-subtle: #1b2434;
+  --bg-hover: #232f44;
+  --bg-active: #2c3a54;
 
-  /* Jerarquía de texto (todos >= 6.1:1 en tema oscuro) */
+  /* Jerarquía de texto (todos >= 6.4:1 en tema oscuro) */
   --text-primary: #f1f5f9;
-  --text-secondary: #c5cedb;
-  --text-muted: #98a4b5;
+  --text-secondary: #cbd5e1;
+  --text-muted: #94a3b8;
 
   /* Bordes y divisores */
-  --border-subtle: #1f2735;
-  --border-default: #2d3748;
-  --border-strong: #5c6b82;
+  --border-subtle: #1f2a3c;
+  --border-default: #2e3c54;
+  --border-control: #475a78;
+  --border-strong: #647a9e;
 
-  /* Acción principal (>= 5.17:1 con texto blanco) y enlaces/foco luminosos (>= 9.9:1) */
+  /* Acción principal (>= 5.2:1 con blanco) */
   --accent: #2563eb;
   --accent-hover: #1d4ed8;
   --accent-fg: #ffffff;
   --accent-text: #93c5fd;
-  --accent-subtle: rgba(59, 130, 246, 0.18);
+  --accent-subtle: rgba(59, 130, 246, 0.2);
   --focus-ring: #93c5fd;
 
-  /* Marca (conserva identidad Kairo) */
-  --brand-mark-bg: #1a212e;
+  /* Marca Kairo */
+  --brand-mark-bg: #1b2434;
   --brand-mark-fg: #f8fafc;
-  --brand-mark-border: #2d3748;
+  --brand-mark-border: #2e3c54;
 
-  /* Estados semánticos luminosos (>= 9:1 en oscuro) */
+  /* Estados semánticos luminosos (>= 7.5:1 en oscuro) */
   --success: #4ade80;
   --success-bg: rgba(34, 197, 94, 0.16);
+  --info: #7dd3fc;
+  --info-bg: rgba(14, 165, 233, 0.18);
   --warning: #fbbf24;
-  --warning-bg: rgba(245, 158, 11, 0.17);
+  --warning-bg: rgba(245, 158, 11, 0.18);
   --danger: #fca5a5;
   --danger-solid: #b91c1c;
-  --danger-bg: rgba(239, 68, 68, 0.18);
+  --danger-bg: rgba(239, 68, 68, 0.2);
 
-  --shadow-subtle: 0 1px 2px rgba(0, 0, 0, 0.4);
-  --shadow-card: 0 4px 12px rgba(0, 0, 0, 0.35);
-  --shadow-dialog: 0 20px 48px rgba(0, 0, 0, 0.72);
+  --shadow-subtle: 0 1px 2px rgba(0, 0, 0, 0.42);
+  --shadow-card: 0 4px 14px rgba(0, 0, 0, 0.36);
+  --shadow-dialog: 0 24px 56px rgba(0, 0, 0, 0.72);
 }

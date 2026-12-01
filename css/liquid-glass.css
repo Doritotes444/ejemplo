@@ -1,0 +1,293 @@
+/**
+ * css/liquid-glass.css — Sistema Material Liquid Glass Auténtico de 7 Capas (Kairo)
+ *
+ * Arquitectura óptica selectiva:
+ * - Aplicado ÚNICAMENTE a chrome flotante: topbar (.liquid-glass-bar), dock móvil (.liquid-glass-dock),
+ *   modales (.liquid-glass-modal), drawers (.liquid-glass-drawer), toasts (.liquid-glass-toast),
+ *   bandejas flotantes (.liquid-glass-surface) y vitrina óptica (.liquid-glass-showcase).
+ * - NUNCA aplicado sobre tablas densas, formularios POS, tarjetas de producto ni comprobantes térmicos.
+ * - Combina refracción real SVG SDF (<feDisplacementMap>) + tinte calibrado WCAG AA + reflejo especular
+ *   + borde Fresnel + sombra ambiental + contenido interactivo 100% nítido en Capa 7.
+ */
+
+:root {
+  --lg-light-x: 50%;
+  --lg-light-y: 12%;
+
+  /* Tema claro — tinte translúcido calibrado para contraste >= 4.5:1 */
+  --lg-tint-bar: rgba(250, 251, 250, 0.78);
+  --lg-tint-dock: rgba(252, 253, 252, 0.76);
+  --lg-tint-modal: rgba(255, 255, 255, 0.88);
+  --lg-tint-drawer: rgba(252, 253, 252, 0.88);
+  --lg-tint-toast: rgba(255, 255, 255, 0.9);
+  --lg-tint-showcase: rgba(255, 255, 255, 0.42);
+
+  --lg-rim-border: rgba(17, 23, 20, 0.14);
+  --lg-rim-highlight: rgba(255, 255, 255, 0.92);
+  --lg-rim-inner-bottom: rgba(17, 23, 20, 0.08);
+  --lg-specular-peak: rgba(255, 255, 255, 0.56);
+  --lg-specular-chroma-a: rgba(56, 189, 248, 0.16);
+  --lg-specular-chroma-b: rgba(129, 140, 248, 0.14);
+  --lg-ambient-shadow: 0 12px 34px rgba(15, 23, 42, 0.12), 0 2px 6px rgba(15, 23, 42, 0.06);
+  --lg-solid-fallback: var(--bg-surface);
+}
+
+html[data-theme="dark"] {
+  /* Tema oscuro — profundidad de vidrio ahumado con contraste >= 6:1 */
+  --lg-tint-bar: rgba(14, 19, 29, 0.76);
+  --lg-tint-dock: rgba(16, 22, 34, 0.74);
+  --lg-tint-modal: rgba(17, 23, 35, 0.86);
+  --lg-tint-drawer: rgba(16, 22, 34, 0.88);
+  --lg-tint-toast: rgba(18, 25, 38, 0.9);
+  --lg-tint-showcase: rgba(18, 26, 40, 0.38);
+
+  --lg-rim-border: rgba(226, 238, 255, 0.16);
+  --lg-rim-highlight: rgba(255, 255, 255, 0.24);
+  --lg-rim-inner-bottom: rgba(0, 0, 0, 0.38);
+  --lg-specular-peak: rgba(219, 234, 254, 0.18);
+  --lg-specular-chroma-a: rgba(56, 189, 248, 0.18);
+  --lg-specular-chroma-b: rgba(167, 139, 250, 0.14);
+  --lg-ambient-shadow: 0 18px 46px rgba(0, 0, 0, 0.55), 0 2px 10px rgba(0, 0, 0, 0.35);
+  --lg-solid-fallback: var(--bg-surface);
+}
+
+/* Base común de las 7 capas en superficies ópticas selectivas */
+.liquid-glass-bar,
+.liquid-glass-dock,
+.liquid-glass-modal,
+.liquid-glass-drawer,
+.liquid-glass-toast,
+.liquid-glass-surface,
+.liquid-glass-showcase {
+  position: relative;
+  isolation: isolate;
+  border: 1px solid var(--lg-rim-border);
+  box-shadow:
+    inset 0 1px 0 var(--lg-rim-highlight),
+    inset 0 -1px 0 var(--lg-rim-inner-bottom),
+    var(--lg-ambient-shadow);
+}
+
+/* Capa 4 (Reflejo especular direccional) + Capa 5 (Rim Fresnel perimetral) */
+.liquid-glass-bar::before,
+.liquid-glass-dock::before,
+.liquid-glass-modal::before,
+.liquid-glass-drawer::before,
+.liquid-glass-toast::before,
+.liquid-glass-surface::before,
+.liquid-glass-showcase::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  z-index: 0;
+  background:
+    radial-gradient(
+      58% 120% at var(--lg-light-x) var(--lg-light-y),
+      var(--lg-specular-peak) 0%,
+      transparent 68%
+    ),
+    linear-gradient(
+      135deg,
+      var(--lg-specular-chroma-a) 0%,
+      transparent 36%,
+      transparent 68%,
+      var(--lg-specular-chroma-b) 100%
+    );
+  opacity: 0.72;
+}
+
+/* Capa 7: Contenido interactivo siempre nítido encima de las capas ópticas */
+.liquid-glass-bar > *,
+.liquid-glass-dock > *,
+.liquid-glass-modal > *,
+.liquid-glass-drawer > *,
+.liquid-glass-toast > *,
+.liquid-glass-surface > *,
+.liquid-glass-showcase > * {
+  position: relative;
+  z-index: 2;
+}
+
+/* Tintes específicos por rol de superficie */
+.liquid-glass-bar {
+  background-color: var(--lg-tint-bar);
+  border-top: none;
+  border-left: none;
+  border-right: none;
+  box-shadow:
+    inset 0 -1px 0 var(--lg-rim-border),
+    inset 0 1px 0 var(--lg-rim-highlight),
+    0 6px 22px rgba(0, 0, 0, 0.08);
+}
+
+.liquid-glass-dock {
+  background-color: var(--lg-tint-dock);
+}
+
+.liquid-glass-modal {
+  background-color: var(--lg-tint-modal);
+}
+
+.liquid-glass-drawer {
+  background-color: var(--lg-tint-drawer);
+}
+
+.liquid-glass-toast {
+  background-color: var(--lg-tint-toast);
+}
+
+.liquid-glass-surface {
+  background-color: var(--lg-tint-modal);
+}
+
+.liquid-glass-showcase {
+  background-color: var(--lg-tint-showcase);
+  overflow: hidden;
+}
+
+/* ==========================================================================
+   TIER 1: ULTRA — Refracción SVG SDF + Dispersión Cromática + Saturación Óptica
+   ========================================================================== */
+html[data-glass-tier="ultra"] .liquid-glass-bar,
+html[data-glass-tier="ultra"] .liquid-glass-modal,
+html[data-glass-tier="ultra"] .liquid-glass-drawer,
+html[data-glass-tier="ultra"] .liquid-glass-toast,
+html[data-glass-tier="ultra"] .liquid-glass-surface {
+  backdrop-filter: url(#kairo-lg-refract-ultra) blur(8px) saturate(165%) brightness(1.04);
+  -webkit-backdrop-filter: blur(14px) saturate(165%);
+}
+
+html[data-glass-tier="ultra"] .liquid-glass-dock,
+html[data-glass-tier="ultra"] .liquid-glass-showcase {
+  backdrop-filter: url(#kairo-lg-refract-pill) blur(4px) saturate(175%) contrast(1.03);
+  -webkit-backdrop-filter: blur(12px) saturate(175%);
+}
+
+/* ==========================================================================
+   TIER 2: HIGH — Refracción SVG SDF limpia sin dispersión cromática extra
+   ========================================================================== */
+html[data-glass-tier="high"] .liquid-glass-bar,
+html[data-glass-tier="high"] .liquid-glass-modal,
+html[data-glass-tier="high"] .liquid-glass-drawer,
+html[data-glass-tier="high"] .liquid-glass-toast,
+html[data-glass-tier="high"] .liquid-glass-surface {
+  backdrop-filter: url(#kairo-lg-refract-high) blur(7px) saturate(150%);
+  -webkit-backdrop-filter: blur(12px) saturate(150%);
+}
+
+html[data-glass-tier="high"] .liquid-glass-dock,
+html[data-glass-tier="high"] .liquid-glass-showcase {
+  backdrop-filter: url(#kairo-lg-refract-pill) blur(4px) saturate(160%);
+  -webkit-backdrop-filter: blur(10px) saturate(160%);
+}
+
+/* ==========================================================================
+   TIER 3: BALANCED — Refracción ligera optimizada para móviles y tablets
+   ========================================================================== */
+html[data-glass-tier="balanced"] .liquid-glass-bar,
+html[data-glass-tier="balanced"] .liquid-glass-dock,
+html[data-glass-tier="balanced"] .liquid-glass-modal,
+html[data-glass-tier="balanced"] .liquid-glass-drawer,
+html[data-glass-tier="balanced"] .liquid-glass-toast,
+html[data-glass-tier="balanced"] .liquid-glass-surface,
+html[data-glass-tier="balanced"] .liquid-glass-showcase {
+  backdrop-filter: url(#kairo-lg-refract-balanced) blur(6px) saturate(135%);
+  -webkit-backdrop-filter: blur(10px) saturate(135%);
+}
+
+/* ==========================================================================
+   TIER 4: LOW — Superficie limpia sin filtro SVG ni coste de GPU pesado
+   ========================================================================== */
+html[data-glass-tier="low"] .liquid-glass-bar,
+html[data-glass-tier="low"] .liquid-glass-dock,
+html[data-glass-tier="low"] .liquid-glass-modal,
+html[data-glass-tier="low"] .liquid-glass-drawer,
+html[data-glass-tier="low"] .liquid-glass-toast,
+html[data-glass-tier="low"] .liquid-glass-surface,
+html[data-glass-tier="low"] .liquid-glass-showcase {
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  background-color: var(--bg-surface);
+}
+
+html[data-glass-tier="low"] .liquid-glass-bar::before,
+html[data-glass-tier="low"] .liquid-glass-dock::before,
+html[data-glass-tier="low"] .liquid-glass-modal::before,
+html[data-glass-tier="low"] .liquid-glass-drawer::before,
+html[data-glass-tier="low"] .liquid-glass-toast::before,
+html[data-glass-tier="low"] .liquid-glass-surface::before,
+html[data-glass-tier="low"] .liquid-glass-showcase::before {
+  opacity: 0.25;
+}
+
+/* ==========================================================================
+   TIER 5: REDUCED-MOTION / REDUCED-TRANSPARENCY — Sólido de máximo contraste
+   ========================================================================== */
+html[data-glass-tier="reduced-motion"] .liquid-glass-bar,
+html[data-glass-tier="reduced-motion"] .liquid-glass-dock,
+html[data-glass-tier="reduced-motion"] .liquid-glass-modal,
+html[data-glass-tier="reduced-motion"] .liquid-glass-drawer,
+html[data-glass-tier="reduced-motion"] .liquid-glass-toast,
+html[data-glass-tier="reduced-motion"] .liquid-glass-surface,
+html[data-glass-tier="reduced-motion"] .liquid-glass-showcase,
+html[data-reduced-transparency="true"] .liquid-glass-bar,
+html[data-reduced-transparency="true"] .liquid-glass-dock,
+html[data-reduced-transparency="true"] .liquid-glass-modal,
+html[data-reduced-transparency="true"] .liquid-glass-drawer,
+html[data-reduced-transparency="true"] .liquid-glass-toast,
+html[data-reduced-transparency="true"] .liquid-glass-surface,
+html[data-reduced-transparency="true"] .liquid-glass-showcase {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  background-color: var(--lg-solid-fallback) !important;
+  border-color: var(--border-strong) !important;
+}
+
+html[data-reduced-transparency="true"] .liquid-glass-bar::before,
+html[data-reduced-transparency="true"] .liquid-glass-dock::before,
+html[data-reduced-transparency="true"] .liquid-glass-modal::before,
+html[data-reduced-transparency="true"] .liquid-glass-drawer::before,
+html[data-reduced-transparency="true"] .liquid-glass-toast::before,
+html[data-reduced-transparency="true"] .liquid-glass-surface::before,
+html[data-reduced-transparency="true"] .liquid-glass-showcase::before {
+  display: none !important;
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  .liquid-glass-bar,
+  .liquid-glass-dock,
+  .liquid-glass-modal,
+  .liquid-glass-drawer,
+  .liquid-glass-toast,
+  .liquid-glass-surface,
+  .liquid-glass-showcase {
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+    background-color: var(--lg-solid-fallback) !important;
+    border-color: var(--border-strong) !important;
+  }
+
+  .liquid-glass-bar::before,
+  .liquid-glass-dock::before,
+  .liquid-glass-modal::before,
+  .liquid-glass-drawer::before,
+  .liquid-glass-toast::before,
+  .liquid-glass-surface::before,
+  .liquid-glass-showcase::before {
+    display: none !important;
+  }
+}
+
+/* Fallback cuando el navegador no soporta backdrop-filter */
+@supports not (backdrop-filter: blur(2px)) {
+  .liquid-glass-bar,
+  .liquid-glass-dock,
+  .liquid-glass-modal,
+  .liquid-glass-drawer,
+  .liquid-glass-toast,
+  .liquid-glass-surface {
+    background-color: var(--bg-surface);
+  }
+}

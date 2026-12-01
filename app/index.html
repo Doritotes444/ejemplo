@@ -2,27 +2,38 @@
 <html lang="es" data-theme="dark">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=5.0" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1.0, maximum-scale=5.0, viewport-fit=cover"
+    />
+    <meta name="robots" content="noindex, nofollow" />
     <meta name="color-scheme" content="dark light" />
     <meta
       name="description"
-      content="Kairo POS & Inventario — Panel operativo Mobile-First con 400 productos, escáner de cámara, verificador de transferencias Nequi/Bancolombia y control de lotes FEFO/FIFO."
+      content="Kairo POS & Inventario — Panel operativo para tiendas y minimercados en Colombia con control FEFO/FIFO, arqueo de caja, escáner y recibos térmicos."
     />
     <title>Kairo — Panel POS e Inventario</title>
-    <meta name="theme-color" content="#2563eb" />
+    <meta name="theme-color" content="#0B0F17" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
     <link rel="manifest" href="../manifest.webmanifest" />
     <link rel="icon" type="image/svg+xml" href="../assets/icons/favicon.svg" />
-    <link rel="apple-touch-icon" href="../assets/icons/favicon.svg" />
+    <link rel="apple-touch-icon" href="../assets/icons/apple-touch-icon.png" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      rel="stylesheet"
+      href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap"
+    />
+    <script src="../js/core/theme-boot.js"></script>
     <link rel="stylesheet" href="../css/theme.css" />
     <link rel="stylesheet" href="../css/base.css" />
     <link rel="stylesheet" href="../css/app.css" />
-    <!-- Librería CDN html5-qrcode para lectura de código de barras con cámara trasera -->
+    <link rel="stylesheet" href="../css/liquid-glass.css" />
     <script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js" defer></script>
   </head>
   <body>
-    <div id="app" role="application" aria-label="Kairo Sistema de Inventario y Punto de Venta"></div>
+    <div id="app" aria-label="Kairo Sistema de Inventario y Punto de Venta"></div>
     <div id="print-root" aria-hidden="true"></div>
     <script type="module" src="../js/app.js"></script>
   </body>

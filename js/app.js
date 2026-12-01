@@ -1,4 +1,5 @@
 import { initTheme } from './core/theme.js'
+import { initLiquidGlass } from './core/liquidGlass.js'
 import { isOwner } from './core/permissions.js'
 import { initRouter, parseCurrentRoute, navigateTo } from './core/router.js'
 import { fetchAuthStatus } from './core/session.js'
@@ -185,6 +186,7 @@ export async function triggerPWAInstallPrompt() {
 
 async function bootstrap() {
   initTheme()
+  initLiquidGlass()
   const ui = getUISettingsSync()
   if (typeof document !== 'undefined') {
     document.documentElement.setAttribute(

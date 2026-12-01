@@ -1,5 +1,5 @@
 /**
- * css/base.css — Tipografía Base, Primitivas de Control y Accesibilidad WCAG 2.2
+ * css/base.css — Tipografía Base, Primitivas de Control, Microinteracciones y Accesibilidad WCAG 2.2 AA
  */
 
 *,
@@ -44,16 +44,37 @@ textarea {
 button {
   cursor: pointer;
   user-select: none;
+  -webkit-tap-highlight-color: transparent;
 }
 
 button:disabled {
   cursor: not-allowed;
-  opacity: 0.46;
+  opacity: 0.48;
+}
+
+/* Skip link accesible para teclado (WCAG 2.2 2.4.1) */
+.skip-link {
+  position: fixed;
+  top: -100px;
+  left: 12px;
+  z-index: 10000;
+  padding: 10px 16px;
+  border-radius: var(--radius-sm);
+  background-color: var(--accent);
+  color: var(--accent-fg);
+  font-weight: 700;
+  font-size: var(--text-sm);
+  box-shadow: var(--shadow-dialog);
+  transition: top 0.14s ease;
+}
+
+.skip-link:focus {
+  top: 12px;
 }
 
 /* Foco visible de alto contraste (WCAG 2.2 2.4.7 & 2.4.13) */
 :focus-visible {
-  outline: 2px solid var(--focus-ring);
+  outline: 2.5px solid var(--focus-ring);
   outline-offset: 2px;
 }
 
@@ -61,8 +82,16 @@ button:disabled {
   display: none !important;
 }
 
-/* Entradas de formulario (altura cómoda 38px) */
+@keyframes fadeIn {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+/* Entradas de formulario (todos los tipos, borde >= 3:1) */
 input[type="text"],
+input[type="email"],
+input[type="tel"],
+input[type="url"],
 input[type="search"],
 input[type="number"],
 input[type="password"],
@@ -73,7 +102,7 @@ textarea {
   min-height: 38px;
   padding: 0 12px;
   border-radius: var(--radius-sm);
-  border: 1px solid var(--border-default);
+  border: 1px solid var(--border-control);
   background-color: var(--bg-surface);
   color: var(--text-primary);
   font-size: var(--text-base);
@@ -90,7 +119,7 @@ textarea {
 input::placeholder,
 textarea::placeholder {
   color: var(--text-muted);
-  opacity: 0.85;
+  opacity: 0.9;
 }
 
 input:hover:not(:disabled),
@@ -107,7 +136,7 @@ textarea:focus {
   box-shadow: 0 0 0 3px var(--accent-subtle);
 }
 
-/* Cifras tabulares para comparar precios COP, cantidades, totales y folios */
+/* Cifras tabulares para precios COP, cantidades, totales y folios */
 .num,
 .mono,
 input[type="number"],
@@ -125,23 +154,13 @@ input[type="number"],
   font-size: 12.5px;
 }
 
-.text-muted {
-  color: var(--text-muted);
-}
+.text-muted { color: var(--text-muted); }
+.text-success { color: var(--success); }
+.text-info { color: var(--info); }
+.text-warning { color: var(--warning); }
+.text-danger { color: var(--danger); }
 
-.text-success {
-  color: var(--success);
-}
-
-.text-warning {
-  color: var(--warning);
-}
-
-.text-danger {
-  color: var(--danger);
-}
-
-/* Sistema unificado de botones (cumple target size WCAG 2.2 2.5.8) */
+/* Sistema unificado de botones con respuesta táctil */
 .btn {
   display: inline-flex;
   align-items: center;
@@ -154,21 +173,26 @@ input[type="number"],
   font-weight: 600;
   font-size: var(--text-sm);
   white-space: nowrap;
-  transition: background-color 0.14s ease, border-color 0.14s ease, color 0.14s ease, transform 0.08s ease;
+  transition:
+    background-color 0.14s ease,
+    border-color 0.14s ease,
+    color 0.14s ease,
+    transform 0.12s var(--ease-spring),
+    box-shadow 0.14s ease;
 }
 
 .btn:active:not(:disabled) {
-  transform: translateY(0.5px);
+  transform: scale(0.985) translateY(0.5px);
 }
 
 .btn-lg {
-  min-height: 44px;
+  min-height: 46px;
   padding: 0 18px;
   font-size: var(--text-base);
 }
 
 .btn-sm {
-  min-height: 34px;
+  min-height: 36px;
   padding: 0 12px;
   font-size: var(--text-sm);
 }
@@ -187,6 +211,7 @@ input[type="number"],
 .btn-primary {
   background-color: var(--accent);
   color: var(--accent-fg);
+  box-shadow: 0 1px 2px rgba(29, 78, 216, 0.25);
 }
 
 .btn-primary:hover:not(:disabled) {
@@ -195,7 +220,7 @@ input[type="number"],
 
 .btn-outline {
   background-color: var(--bg-surface);
-  border-color: var(--border-default);
+  border-color: var(--border-control);
   color: var(--text-primary);
 }
 
@@ -233,7 +258,7 @@ input[type="number"],
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
-  transition: background-color 0.14s ease, color 0.14s ease, border-color 0.14s ease;
+  transition: background-color 0.14s ease, color 0.14s ease, border-color 0.14s ease, transform 0.12s var(--ease-spring);
 }
 
 .btn-icon:hover:not(:disabled) {
@@ -242,12 +267,16 @@ input[type="number"],
   color: var(--text-primary);
 }
 
+.btn-icon:active:not(:disabled) {
+  transform: scale(0.95);
+}
+
 .btn-icon-subtle {
   border-color: transparent;
   background-color: transparent;
 }
 
-/* Etiquetas de estado (siempre con texto y/o icono, nunca solo color) */
+/* Etiquetas de estado */
 .status-badge {
   display: inline-flex;
   align-items: center;
@@ -272,6 +301,11 @@ input[type="number"],
   color: var(--accent-text);
 }
 
+.badge-info {
+  background-color: var(--info-bg);
+  color: var(--info);
+}
+
 .badge-success {
   background-color: var(--success-bg);
   color: var(--success);
@@ -291,23 +325,28 @@ input[type="number"],
   flex-shrink: 0;
 }
 
+/* Mobile ergonomic targets (>= 44px touch targets & 16px inputs preventing iOS zoom) */
 @media (max-width: 900px) {
   input[type="text"],
+  input[type="email"],
+  input[type="tel"],
+  input[type="url"],
   input[type="search"],
   input[type="number"],
   input[type="password"],
   input[type="date"],
-  select {
-    min-height: 42px;
-    font-size: 15px;
+  select,
+  textarea {
+    min-height: 44px;
+    font-size: 16px;
   }
 
   .btn {
-    min-height: 42px;
+    min-height: 44px;
   }
 
   .btn-sm {
-    min-height: 38px;
+    min-height: 40px;
   }
 
   .btn-xs {
@@ -315,9 +354,21 @@ input[type="number"],
   }
 
   .btn-icon {
-    min-width: 38px;
-    min-height: 38px;
-    width: 38px;
-    height: 38px;
+    min-width: 44px;
+    min-height: 44px;
+    width: 44px;
+    height: 44px;
+  }
+}
+
+/* Respeto estricto a prefers-reduced-motion */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
   }
 }

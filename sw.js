@@ -1,11 +1,10 @@
 /**
- * sw.js — Service Worker Oficial de Kairo POS & Inventario (PWA Nivel 1: App Shell Instalable)
- * - Precachea el shell estático (HTML, CSS, JS, Iconos SVG) para carga rápida e instalación en pantalla de inicio.
- * - Las peticiones transaccionales `/api/*` van estrictamente a la red (Network-Only):
- *   en esta fase una venta solo se confirma cuando el servidor confirma el guardado ACID.
+ * sw.js — Service Worker Oficial de Kairo POS & Inventario (App Shell Instalable)
+ * - Precachea el shell estático completo incluyendo js/data/db.js y el motor Liquid Glass.
+ * - Las peticiones transaccionales /api/* van estrictamente a red (Network-Only).
  */
 
-const CACHE_NAME = 'kairo-pos-shell-v6'
+const CACHE_NAME = 'kairo-pos-shell-v7'
 
 const RELATIVE_SHELL_ASSETS = [
   './',
@@ -18,19 +17,24 @@ const RELATIVE_SHELL_ASSETS = [
   './css/theme.css',
   './css/base.css',
   './css/app.css',
+  './css/liquid-glass.css',
   './css/landing.css',
   './js/app.js',
   './js/state.js',
   './js/landing.js',
+  './js/data/db.js',
   './js/core/api.js',
+  './js/core/liquidGlass.js',
   './js/core/localStore.js',
   './js/core/permissions.js',
   './js/core/router.js',
   './js/core/session.js',
+  './js/core/theme-boot.js',
   './js/core/theme.js',
   './js/services/inventory.js',
   './js/services/lots.js',
   './js/services/products.js',
+  './js/services/reviews.js',
   './js/services/sales.js',
   './js/services/shifts.js',
   './js/services/users.js',
@@ -50,6 +54,7 @@ const RELATIVE_SHELL_ASSETS = [
   './js/utils/export.js',
   './js/utils/money.js',
   './js/utils/quantities.js',
+  './js/utils/sanitize.js',
   './js/utils/search.js',
   './js/utils/validation.js',
 ]
@@ -75,9 +80,7 @@ self.addEventListener('activate', (event) => {
       .then((keys) =>
         Promise.all(
           keys.map((k) => {
-            if (k !== CACHE_NAME) {
-              return caches.delete(k)
-            }
+            if (k !== CACHE_NAME) return caches.delete(k)
             return Promise.resolve()
           })
         )
@@ -90,8 +93,6 @@ self.addEventListener('fetch', (event) => {
   const req = event.request
   const url = new URL(req.url)
 
-  // Las llamadas a /api/* jamás se responden con éxito falso desde caché:
-  // si no hay conexión con el servidor, fallan con error de red para que el POS conserve el carrito.
   if (url.pathname.includes('/api/')) {
     event.respondWith(
       fetch(req).catch(() => {
@@ -113,7 +114,6 @@ self.addEventListener('fetch', (event) => {
 
   if (req.method !== 'GET') return
 
-  // Estrategia Network-First con caída a Caché para el App Shell estático
   event.respondWith(
     fetch(req)
       .then((networkRes) => {
