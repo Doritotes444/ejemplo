@@ -1,7 +1,5 @@
 /**
- * Sistema de Temas Nativo (Claro / Oscuro).
- * Detecta inicialmente la preferencia del sistema operativo (prefers-color-scheme)
- * y persiste la elección explícita del usuario en localStorage.
+ * Sistema de Temas Nativo (Claro / Oscuro) con sincronización de meta[name="theme-color"].
  */
 
 const THEME_STORAGE_KEY = 'kairo_theme_preference'
@@ -52,14 +50,18 @@ function applyTheme(theme) {
   if (typeof document === 'undefined') return
   const normalized = theme === 'light' ? 'light' : 'dark'
   document.documentElement.setAttribute('data-theme', normalized)
+  const metaTheme = document.querySelector('meta[name="theme-color"]')
+  if (metaTheme) {
+    metaTheme.setAttribute('content', normalized === 'light' ? '#F5F7FA' : '#0B0F17')
+  }
 }
 
 export function getTheme() {
   return currentTheme
 }
 
-export function toggleTheme() {
-  currentTheme = currentTheme === 'dark' ? 'light' : 'dark'
+export function setTheme(theme) {
+  currentTheme = theme === 'light' ? 'light' : 'dark'
   try {
     localStorage.setItem(THEME_STORAGE_KEY, currentTheme)
   } catch {
@@ -67,4 +69,8 @@ export function toggleTheme() {
   }
   applyTheme(currentTheme)
   return currentTheme
+}
+
+export function toggleTheme() {
+  return setTheme(currentTheme === 'dark' ? 'light' : 'dark')
 }

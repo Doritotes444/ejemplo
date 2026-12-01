@@ -7,7 +7,13 @@ import {
 } from '../services/products.js'
 import { createLotRequest, adjustLotRequest } from '../services/lots.js'
 import { createUserRequest, updateUserRequest } from '../services/users.js'
-import { fetchSales, voidSaleRequest, generateClientOpId } from '../services/sales.js'
+import {
+  fetchSales,
+  voidSaleRequest,
+  createPartialReturnRequest,
+  generateClientOpId,
+} from '../services/sales.js'
+import { fetchInventoryMovements } from '../services/inventory.js'
 import {
   PRODUCT_COLOR_PALETTE,
   buildAestheticFallbackSVG,
@@ -16,6 +22,7 @@ import {
 import { formatCOP } from '../utils/money.js'
 import { formatQty, isBulkUnit } from '../utils/quantities.js'
 import { getTodayISO } from '../utils/validation.js'
+import { escapeHTML } from '../utils/sanitize.js'
 import { icon } from './icons.js'
 import { openDialog, closeDialog } from './dialog.js'
 import { openSaleReceiptModal } from './receipt.js'
@@ -36,14 +43,6 @@ const UNITS = [
   { code: 'gr', label: 'Gramo (gr · fraccionable)' },
   { code: 'caja', label: 'Caja (entero)' },
 ]
-
-function escapeHTML(str) {
-  return String(str ?? '')
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-}
 
 function computeMarginStats(salePrice, unitCost) {
   const price = Number(salePrice)
@@ -188,9 +187,9 @@ export function renderProductsViewHTML(st) {
                       src="${escapeHTML(imgSrc)}"
                       alt="${escapeHTML(p.name)}"
                       class="table-prod-thumb"
+                      data-prod-name="${escapeHTML(p.name)}"
                       data-sku="${escapeHTML(p.sku)}"
                       data-color="${escapeHTML(p.color_tag || 'slate')}"
-                      onerror="window.handleProductImageError && window.handleProductImageError(this)"
                     />
                     <div class="table-prod-info">
                       <strong class="table-prod-name">${escapeHTML(p.name)}</strong>
@@ -333,6 +332,18 @@ export function bindProductsViewEvents(root, refreshAll) {
       const caret = pos != null ? pos : el.value.length
       el.setSelectionRange(caret, caret)
     }
+  })
+
+  root.querySelectorAll('.table-prod-thumb').forEach((img) => {
+    img.addEventListener('error', () => {
+      if (img.dataset.fallbackApplied === '1') return
+      img.dataset.fallbackApplied = '1'
+      img.src = buildAestheticFallbackSVG(
+        img.dataset.prodName || img.alt || 'Producto',
+        img.dataset.sku || 'ITEM',
+        img.dataset.color || 'slate'
+      )
+    })
   })
 
   root.querySelector('#btn-prod-clear-search')?.addEventListener('click', () => {
@@ -1754,20 +1765,46 @@ export function renderInventoryViewHTML(st) {
 
       <div style="display:flex; justify-content:space-between; align-items:end; flex-wrap:wrap; gap:12px; margin-bottom:12px;">
         <h2 class="subsection-title" style="margin:0;">Historial de Movimientos (Kardex)</h2>
-        <div style="display:flex; align-items:end; gap:8px; flex-wrap:wrap;">
+        <form id="kardex-filter-form" style="display:flex; align-items:end; gap:8px; flex-wrap:wrap;">
+          <div class="form-field compact" style="margin:0;">
+            <label for="kardex-prod-filter">Producto</label>
+            <select id="kardex-prod-filter">
+              <option value="ALL">Todos</option>
+              ${products
+                .map(
+                  (p) =>
+                    `<option value="${escapeHTML(p.id)}" ${st.kardexProductFilter === p.id ? 'selected' : ''}>${escapeHTML(p.name)}</option>`
+                )
+                .join('')}
+            </select>
+          </div>
+          <div class="form-field compact" style="margin:0;">
+            <label for="kardex-type-filter">Operación</label>
+            <select id="kardex-type-filter">
+              <option value="ALL" ${st.kardexTypeFilter === 'ALL' ? 'selected' : ''}>Todas</option>
+              <option value="ENTRADA_LOTE" ${st.kardexTypeFilter === 'ENTRADA_LOTE' ? 'selected' : ''}>Entrada Lote</option>
+              <option value="SALIDA_VENTA" ${st.kardexTypeFilter === 'SALIDA_VENTA' ? 'selected' : ''}>Salida Venta</option>
+              <option value="ENTRADA_DEVOLUCION" ${st.kardexTypeFilter === 'ENTRADA_DEVOLUCION' ? 'selected' : ''}>Devolución Parcial</option>
+              <option value="ENTRADA_ANULACION" ${st.kardexTypeFilter === 'ENTRADA_ANULACION' ? 'selected' : ''}>Anulación</option>
+              <option value="SALIDA_MERMA" ${st.kardexTypeFilter === 'SALIDA_MERMA' ? 'selected' : ''}>Salida Merma</option>
+              <option value="AJUSTE_DIRECTO" ${st.kardexTypeFilter === 'AJUSTE_DIRECTO' ? 'selected' : ''}>Ajuste Directo</option>
+            </select>
+          </div>
           <div class="form-field compact" style="margin:0;">
             <label for="kardex-date-from">Desde</label>
-            <input id="kardex-date-from" type="date" value="${escapeHTML(st.kardexFilterFrom || '')}" />
+            <input id="kardex-date-from" type="date" value="${escapeHTML(st.kardexDateFrom || '')}" />
           </div>
           <div class="form-field compact" style="margin:0;">
             <label for="kardex-date-to">Hasta</label>
-            <input id="kardex-date-to" type="date" value="${escapeHTML(st.kardexFilterTo || '')}" />
+            <input id="kardex-date-to" type="date" value="${escapeHTML(st.kardexDateTo || '')}" />
           </div>
+          <button type="submit" class="btn btn-primary btn-sm">Filtrar</button>
+          <button type="button" class="btn btn-ghost btn-sm" id="btn-kardex-clear">Limpiar</button>
           <button type="button" class="btn btn-outline btn-sm" id="btn-export-kardex-excel">
-            ${icon('inventory', 14)}
-            <span>Exportar Kardex (Excel)</span>
+            ${icon('download', 14)}
+            <span>Exportar CSV</span>
           </button>
-        </div>
+        </form>
       </div>
       <div class="table-container">
         <table class="data-table">
@@ -1794,6 +1831,43 @@ export function renderInventoryViewHTML(st) {
 export function bindInventoryViewEvents(root, refreshAll) {
   root.querySelector('#btn-inv-new-lot')?.addEventListener('click', () => {
     openCreateLotModal(null, refreshAll)
+  })
+
+  root.querySelector('#kardex-filter-form')?.addEventListener('submit', async (e) => {
+    e.preventDefault()
+    const filters = {
+      product_id: root.querySelector('#kardex-prod-filter')?.value || 'ALL',
+      movement_type: root.querySelector('#kardex-type-filter')?.value || 'ALL',
+      date_from: root.querySelector('#kardex-date-from')?.value || '',
+      date_to: root.querySelector('#kardex-date-to')?.value || '',
+    }
+    try {
+      const movements = await fetchInventoryMovements(filters)
+      setState({
+        kardexProductFilter: filters.product_id,
+        kardexTypeFilter: filters.movement_type,
+        kardexDateFrom: filters.date_from,
+        kardexDateTo: filters.date_to,
+        movements,
+      })
+    } catch (err) {
+      showToast('error', err.message || 'No se pudo filtrar el Kardex.')
+    }
+  })
+
+  root.querySelector('#btn-kardex-clear')?.addEventListener('click', async () => {
+    try {
+      const movements = await fetchInventoryMovements({})
+      setState({
+        kardexProductFilter: 'ALL',
+        kardexTypeFilter: 'ALL',
+        kardexDateFrom: '',
+        kardexDateTo: '',
+        movements,
+      })
+    } catch (err) {
+      showToast('error', err.message || 'No se pudo limpiar los filtros.')
+    }
   })
 
   root.querySelector('#btn-export-kardex-excel')?.addEventListener('click', () => {
@@ -1832,17 +1906,20 @@ export function renderSalesViewHTML(st) {
               dateStyle: 'short',
               timeStyle: 'short',
             })
-            const itemsSummary = (s.items || [])
-              .map((i) => `${escapeHTML(i.product_name)} (×${i.quantity})`)
+            const itemsSummaryRaw = (s.items || [])
+              .map((i) => `${i.product_name} (×${i.quantity})`)
               .join(', ')
             const isVoided = s.status === 'ANULADA'
+            const isPartial = s.status === 'DEVOLUCION_PARCIAL'
             const statusBadge = isVoided
               ? `<span class="status-badge badge-danger" title="Anulada por ${escapeHTML(s.voided_by_name || 'Dueño')}: ${escapeHTML(s.void_reason || '')}">ANULADA</span>`
-              : `<span class="status-badge badge-success">COMPLETADA</span>`
+              : isPartial
+                ? `<span class="status-badge badge-warning">DEV. PARCIAL</span>`
+                : `<span class="status-badge badge-success">COMPLETADA</span>`
 
             const tv = s.transfer_verification
             const tvBadge = tv
-              ? `<span class="status-badge ${tv.verification_mode === 'EVIDENCIA_FOTO_QR' ? 'badge-success' : 'badge-warning'}" style="margin-left:4px;">${tv.verification_mode === 'EVIDENCIA_FOTO_QR' ? 'Foto QR' : 'Rev. Manual'}</span>`
+              ? `<span class="status-badge ${tv.photo_data_url ? 'badge-info' : 'badge-warning'}" style="margin-left:4px;">${tv.photo_data_url ? 'Foto adjunta' : 'Rev. manual'}</span>`
               : ''
 
             return `
@@ -1851,17 +1928,20 @@ export function renderSalesViewHTML(st) {
                 <td class="mono cell-nowrap">${escapeHTML(dt)}</td>
                 <td class="cell-nowrap">${statusBadge}</td>
                 <td class="cell-nowrap">${escapeHTML(s.seller_name)} <span class="text-muted">(@${escapeHTML(s.seller_username)})</span></td>
-                <td class="cell-nowrap"><span class="status-badge badge-neutral">${escapeHTML(s.payment_method_name)}</span>${tvBadge}</td>
-                <td class="cell-truncate" title="${escapeHTML(itemsSummary)}">${escapeHTML(itemsSummary)}</td>
+                <td class="cell-nowrap"><span class="status-badge badge-neutral">${escapeHTML(s.payment_method_name || s.payment_method)}</span>${tvBadge}</td>
+                <td class="cell-truncate" title="${escapeHTML(itemsSummaryRaw)}">${escapeHTML(itemsSummaryRaw)}</td>
                 <td class="num cell-nowrap"><strong>${formatCOP(s.total)}</strong></td>
                 <td class="actions-cell">
-                  <button type="button" class="btn btn-outline btn-xs" data-sale-receipt="${s.id}">
+                  <button type="button" class="btn btn-outline btn-xs" data-sale-receipt="${escapeHTML(s.id)}">
                     ${icon('printer', 12)} Comprobante
                   </button>
                   ${
-                    !isVoided
+                    !isVoided && st.backendConnected
                       ? `
-                    <button type="button" class="btn btn-outline btn-xs text-danger" data-void-sale="${s.id}" title="Anular venta y reingresar stock a lotes originales">
+                    <button type="button" class="btn btn-outline btn-xs" data-partial-return="${escapeHTML(s.id)}" title="Devolución parcial de artículos">
+                      ${icon('undo', 12)} Devolver
+                    </button>
+                    <button type="button" class="btn btn-outline btn-xs text-danger" data-void-sale="${escapeHTML(s.id)}" title="Anular venta completa y revertir stock">
                       ${icon('close', 12)} Anular
                     </button>
                   `
@@ -1877,17 +1957,17 @@ export function renderSalesViewHTML(st) {
     <section class="admin-section">
       <header class="section-header-bar">
         <div>
-          <h1 class="page-title">Registro, Anulaciones y Arqueo de Ventas</h1>
-          <p class="page-subtitle">Auditoría de transacciones, control de turnos de caja, anulación con reversión de lotes FEFO y desglose por medio de pago.</p>
+          <h1 class="page-title">Registro, Devoluciones y Arqueo de Ventas</h1>
+          <p class="page-subtitle">Auditoría de transacciones, control de turnos de caja, devoluciones parciales, anulación con reversión FEFO y desglose por medio de pago.</p>
         </div>
         <div class="header-actions-group" style="flex-wrap:wrap; gap:8px;">
-          <button type="button" class="btn btn-outline btn-sm" id="btn-export-sales-excel" title="Exportar las ventas filtradas a archivo CSV compatible con Excel">
-            ${icon('sales', 14)}
-            <span>Exportar Ventas (Excel)</span>
+          <button type="button" class="btn btn-outline btn-sm" id="btn-export-sales-excel">
+            ${icon('download', 14)}
+            <span>Exportar Ventas</span>
           </button>
-          <button type="button" class="btn btn-outline btn-sm" id="btn-export-shifts-excel" title="Exportar arqueos y turnos de caja filtrados por fecha a Excel">
+          <button type="button" class="btn btn-outline btn-sm" id="btn-export-shifts-excel">
             ${icon('pos', 14)}
-            <span>Exportar Arqueos (Excel)</span>
+            <span>Exportar Arqueos</span>
           </button>
           <button type="button" class="btn btn-primary btn-sm" id="btn-sales-open-shift-modal">
             ${icon('pos', 15)}
@@ -1917,6 +1997,10 @@ export function renderSalesViewHTML(st) {
           <span class="metric-label">Daviplata</span>
           <strong class="metric-val">${formatCOP(byMethod.daviplata || 0)}</strong>
         </div>
+        <div class="metric-card">
+          <span class="metric-label">Transf. / Mixto</span>
+          <strong class="metric-val">${formatCOP((byMethod.transferencia || 0) + (byMethod.mixto || 0))}</strong>
+        </div>
         ${
           summary.voided_count > 0
             ? `
@@ -1944,7 +2028,7 @@ export function renderSalesViewHTML(st) {
             <option value="">Todos los usuarios</option>
             ${(st.users || [])
               .map(
-                (u) => `<option value="${u.id}" ${st.salesFilterUser === u.id ? 'selected' : ''}>${escapeHTML(u.full_name)}</option>`
+                (u) => `<option value="${escapeHTML(u.id)}" ${st.salesFilterUser === u.id ? 'selected' : ''}>${escapeHTML(u.full_name)}</option>`
               )
               .join('')}
           </select>
@@ -1955,7 +2039,7 @@ export function renderSalesViewHTML(st) {
             <option value="">Todos los productos</option>
             ${(st.products || [])
               .map(
-                (p) => `<option value="${p.id}" ${st.salesFilterProduct === p.id ? 'selected' : ''}>${escapeHTML(p.name)}</option>`
+                (p) => `<option value="${escapeHTML(p.id)}" ${st.salesFilterProduct === p.id ? 'selected' : ''}>${escapeHTML(p.name)}</option>`
               )
               .join('')}
           </select>
@@ -1968,6 +2052,8 @@ export function renderSalesViewHTML(st) {
             <option value="nequi" ${st.salesFilterMethod === 'nequi' ? 'selected' : ''}>Nequi</option>
             <option value="bancolombia" ${st.salesFilterMethod === 'bancolombia' ? 'selected' : ''}>Bancolombia</option>
             <option value="daviplata" ${st.salesFilterMethod === 'daviplata' ? 'selected' : ''}>Daviplata</option>
+            <option value="transferencia" ${st.salesFilterMethod === 'transferencia' ? 'selected' : ''}>Transferencia</option>
+            <option value="mixto" ${st.salesFilterMethod === 'mixto' ? 'selected' : ''}>Pago mixto</option>
           </select>
         </div>
         <div class="filter-actions">
@@ -2191,12 +2277,152 @@ export function bindSalesViewEvents(root, refreshAll) {
     })
   })
 
+  root.querySelectorAll('[data-partial-return]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const sid = btn.getAttribute('data-partial-return')
+      const sale = (getState().sales || []).find((s) => s.id === sid)
+      if (sale) openPartialReturnModal(sale, refreshAll)
+    })
+  })
+
   root.querySelectorAll('[data-void-sale]').forEach((btn) => {
     btn.addEventListener('click', () => {
       const sid = btn.getAttribute('data-void-sale')
       const sale = (getState().sales || []).find((s) => s.id === sid)
       if (sale) openVoidSaleModal(sale, refreshAll)
     })
+  })
+}
+
+export function openPartialReturnModal(sale, refreshAll) {
+  if (!sale || !isOwner(getState().user)) return
+
+  const itemsHTML = (sale.items || [])
+    .map((item) => {
+      const bulk = isBulkUnit(item.unit)
+      return `
+        <tr>
+          <td>
+            <strong>${escapeHTML(item.product_name)}</strong>
+            <div class="cell-sub">${formatCOP(item.unit_price)} / ${escapeHTML(item.unit)} · Vendido: ${formatQty(item.quantity, item.unit)}</div>
+          </td>
+          <td style="width:130px;">
+            <input
+              type="number"
+              class="partial-ret-qty"
+              data-ret-item-id="${escapeHTML(item.id || '')}"
+              data-ret-prod-id="${escapeHTML(item.product_id)}"
+              min="0"
+              max="${item.quantity}"
+              step="${bulk ? '0.001' : '1'}"
+              value="0"
+              aria-label="Cantidad a devolver de ${escapeHTML(item.product_name)}"
+            />
+          </td>
+        </tr>
+      `
+    })
+    .join('')
+
+  openDialog({
+    title: `Devolución Parcial · ${sale.folio}`,
+    subtitle: 'Selecciona las cantidades a devolver. El stock regresará al lote original con registro en Kardex.',
+    maxWidth: '580px',
+    bodyHTML: `
+      <form id="form-partial-return" class="form-stack">
+        <div class="table-container">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>Artículo de la venta</th>
+                <th>Cant. a devolver</th>
+              </tr>
+            </thead>
+            <tbody>${itemsHTML}</tbody>
+          </table>
+        </div>
+
+        <div class="form-row-2">
+          <div class="form-field">
+            <label for="ret-method">Medio de reembolso *</label>
+            <select id="ret-method">
+              <option value="efectivo">Efectivo (cajón activo)</option>
+              <option value="nequi">Nequi</option>
+              <option value="bancolombia">Bancolombia</option>
+              <option value="daviplata">Daviplata</option>
+              <option value="transferencia">Transferencia</option>
+            </select>
+          </div>
+          <div class="form-field">
+            <label for="ret-reason">Motivo de devolución *</label>
+            <input id="ret-reason" type="text" required minlength="3" placeholder="Ej. Empaque averiado o cambio de referencia" />
+          </div>
+        </div>
+
+        <div id="ret-modal-error" class="alert-error" role="alert" hidden></div>
+
+        <div class="dialog-actions">
+          <button type="button" class="btn btn-ghost" data-dialog-close>Cancelar</button>
+          <button type="submit" class="btn btn-primary" id="btn-submit-partial-return">
+            ${icon('undo', 15)}
+            <span>Confirmar Devolución</span>
+          </button>
+        </div>
+      </form>
+    `,
+    onMount(modal) {
+      const form = modal.querySelector('#form-partial-return')
+      const errBox = modal.querySelector('#ret-modal-error')
+      const submitBtn = modal.querySelector('#btn-submit-partial-return')
+
+      form?.addEventListener('submit', async (e) => {
+        e.preventDefault()
+        if (errBox) errBox.hidden = true
+
+        const items = []
+        modal.querySelectorAll('.partial-ret-qty').forEach((inp) => {
+          const q = Number(inp.value)
+          if (Number.isFinite(q) && q > 0) {
+            items.push({
+              sale_item_id: inp.getAttribute('data-ret-item-id') || undefined,
+              product_id: inp.getAttribute('data-ret-prod-id'),
+              quantity: q,
+            })
+          }
+        })
+
+        if (items.length === 0) {
+          if (errBox) {
+            errBox.textContent = 'Indica una cantidad mayor a 0 en al menos un producto.'
+            errBox.hidden = false
+          }
+          return
+        }
+
+        const reason = modal.querySelector('#ret-reason')?.value.trim() || ''
+        const refund_method = modal.querySelector('#ret-method')?.value || 'efectivo'
+
+        if (submitBtn) {
+          submitBtn.disabled = true
+          submitBtn.textContent = 'Procesando...'
+        }
+        try {
+          await createPartialReturnRequest(sale.id, { items, reason, refund_method })
+          closeDialog()
+          showToast('ok', `Devolución parcial registrada en ${sale.folio} y stock restaurado.`, 5500)
+          if (typeof refreshAll === 'function') await refreshAll()
+        } catch (err) {
+          if (errBox) {
+            errBox.textContent = err.message || 'No se pudo procesar la devolución parcial.'
+            errBox.hidden = false
+          }
+          if (submitBtn) {
+            submitBtn.disabled = false
+            submitBtn.textContent = 'Confirmar Devolución'
+          }
+        }
+      })
+    },
   })
 }
 

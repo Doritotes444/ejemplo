@@ -12,6 +12,7 @@
 
 import { getState, setState, showToast } from '../state.js'
 import { formatCOP } from '../utils/money.js'
+import { escapeHTML } from '../utils/sanitize.js'
 import { openDialog, closeDialog } from './dialog.js'
 import { icon } from './icons.js'
 import {
@@ -20,15 +21,6 @@ import {
   registerCashExpenseRequest,
   closeCashShiftRequest,
 } from '../services/shifts.js'
-
-function escapeHTML(str) {
-  return String(str ?? '')
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&#39;')
-}
 
 function formatDateTime(isoStr) {
   if (!isoStr) return '—'

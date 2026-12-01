@@ -15,7 +15,8 @@ import {
   buildAestheticFallbackSVG,
 } from '../core/localStore.js'
 import { formatCOP, BILLETES_RAPIDOS, calculateChange, roundMoney } from '../utils/money.js'
-import { isBulkUnit, getUnitStep, formatQty } from '../utils/quantities.js'
+import { isBulkUnit, getUnitStep, formatQty, roundQty } from '../utils/quantities.js'
+import { escapeHTML, sanitizeImageSrc } from '../utils/sanitize.js'
 import { icon } from './icons.js'
 import { openSaleReceiptModal } from './receipt.js'
 import { openDialog } from './dialog.js'
@@ -23,6 +24,8 @@ import {
   openBarcodeScannerModal,
   openTransferVerifierModal,
   handleScannedCode,
+  getPaymentStateLabel,
+  setHardwareCartMutatedHook,
 } from './hardware.js'
 import { openProductFormModal } from './lots.js'
 import { filterAndRankProducts } from '../utils/search.js'
@@ -37,15 +40,11 @@ const PAYMENT_METHODS = [
   { code: 'nequi', label: 'Nequi' },
   { code: 'bancolombia', label: 'Bancolombia' },
   { code: 'daviplata', label: 'Daviplata' },
+  { code: 'transferencia', label: 'Transf.' },
+  { code: 'mixto', label: 'Mixto' },
 ]
 
-function escapeHTML(str) {
-  return String(str ?? '')
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-}
+const DIGITAL_METHODS = new Set(['nequi', 'bancolombia', 'daviplata', 'transferencia'])
 
 export function getFilteredPOSProducts(st) {
   const cat = st.posCategory || 'ALL'
@@ -57,23 +56,79 @@ export function getFilteredPOSProducts(st) {
   return filterAndRankProducts(activeProducts, st.posSearch || '')
 }
 
-
-let saleSubmissionPhase = 'idle' // 'idle' | 'submitting' | 'success' | 'error'
+let saleSubmissionPhase = 'idle'
 let searchSequenceId = 0
+let isSubmittingSale = false
+let currentOperationId = null
+
+export function resetCurrentOperationId() {
+  currentOperationId = null
+}
+
+setHardwareCartMutatedHook(() => {
+  currentOperationId = null
+})
 
 let inlineHtml5Scanner = null
 let inlineScannerRunning = false
+let inlineScannerMountNode = null
+let lastInlineCode = ''
+let lastInlineAt = 0
 
 export async function stopInline50vhScanner() {
-  if (inlineHtml5Scanner && inlineScannerRunning) {
-    try {
-      await inlineHtml5Scanner.stop()
-      await inlineHtml5Scanner.clear()
-    } catch {
-      // ignore
-    }
+  if (inlineHtml5Scanner) {
+    const inst = inlineHtml5Scanner
+    inlineHtml5Scanner = null
     inlineScannerRunning = false
+    inlineScannerMountNode = null
+    try {
+      await inst.stop()
+    } catch {}
+    try {
+      await inst.clear()
+    } catch {}
+  } else {
+    inlineScannerRunning = false
+    inlineScannerMountNode = null
   }
+}
+
+// Lector físico HID USB / Bluetooth global (detecta ráfagas rápidas < 50ms terminadas en Enter)
+let hidListenerInstalled = false
+let hidBuffer = ''
+let hidLastKeyTime = 0
+
+function ensureHIDBarcodeWedge() {
+  if (hidListenerInstalled || typeof document === 'undefined') return
+  hidListenerInstalled = true
+
+  document.addEventListener('keydown', (e) => {
+    const st = getState()
+    if (!st.user || st.route !== 'pos') return
+    if (document.querySelector('.dialog-backdrop')) return
+
+    const tag = document.activeElement?.tagName?.toLowerCase() || ''
+    if (tag === 'input' || tag === 'textarea' || tag === 'select') return
+    if (e.ctrlKey || e.altKey || e.metaKey) return
+
+    const now = Date.now()
+    if (now - hidLastKeyTime > 80) {
+      hidBuffer = ''
+    }
+    hidLastKeyTime = now
+
+    if (e.key === 'Enter' && hidBuffer.length >= 5) {
+      e.preventDefault()
+      const scanned = hidBuffer
+      hidBuffer = ''
+      handleScannedCode(scanned)
+      return
+    }
+    if (e.key.length === 1) {
+      hidBuffer += e.key
+      if (hidBuffer.length > 48) hidBuffer = hidBuffer.slice(-48)
+    }
+  })
 }
 
 export function renderPOSCatalogContentHTML(allFiltered, st, ui) {
@@ -85,11 +140,11 @@ export function renderPOSCatalogContentHTML(allFiltered, st, ui) {
       ? `
         <div class="empty-state blank-store-cta">
           <div class="blank-store-icon">${icon('products', 28)}</div>
-          <h3 class="empty-title">Tu tienda está lista y en blanco (Cero datos ficticios)</h3>
-          <p class="empty-subtitle">Comienza el Paso 1 del tutorial registrando tu primer producto real para habilitar las ventas en el POS.</p>
+          <h3 class="empty-title">Tu tienda está lista y en blanco</h3>
+          <p class="empty-subtitle">Registra tu primer producto real con lote inicial para comenzar a vender desde el POS en segundos.</p>
           <button type="button" class="btn btn-primary btn-lg" id="btn-empty-pos-create-first">
             ${icon('plus', 16)}
-            <span>Crear Mi Primer Producto (Paso 1)</span>
+            <span>Crear Mi Primer Producto</span>
           </button>
         </div>
       `
@@ -97,7 +152,7 @@ export function renderPOSCatalogContentHTML(allFiltered, st, ui) {
         <div class="empty-state blank-store-cta">
           <div class="blank-store-icon">${icon('products', 28)}</div>
           <h3 class="empty-title">Sin productos disponibles en caja</h3>
-          <p class="empty-subtitle">El catálogo todavía está vacío. Solicita al Dueño que registre los productos e ingrese los lotes iniciales para empezar a vender.</p>
+          <p class="empty-subtitle">El catálogo todavía está vacío. Solicita al Dueño que registre los productos e ingrese existencias.</p>
         </div>
       `
   }
@@ -138,17 +193,17 @@ export function renderPOSCatalogContentHTML(allFiltered, st, ui) {
             stockBadge = `<span class="status-badge badge-warning">${icon('alert', 12)} Bajo · ${formatQty(avail, p.unit)}</span>`
           }
 
-          const imgSrc =
-            p.image_url || buildAestheticFallbackSVG(p.name, p.sku, p.color_tag || 'slate')
+          const fallbackImg = buildAestheticFallbackSVG(p.name, p.sku, p.color_tag || 'slate')
+          const imgSrc = sanitizeImageSrc(p.image_url, fallbackImg)
 
           return `
             <button
               type="button"
               class="pos-product-tile ${isOut ? 'tile-disabled' : ''} ${inCart ? 'tile-selected' : ''} ${isSelected ? 'is-selected' : ''}"
-              data-pos-tile="${p.id}"
+              data-pos-tile="${escapeHTML(p.id)}"
               data-pos-tile-idx="${idx}"
               ${isOut ? 'disabled' : ''}
-              aria-label="${escapeHTML(p.name)} - ${formatCOP(p.sale_price)}"
+              aria-label="Agregar ${escapeHTML(p.name)}, ${formatCOP(p.sale_price)}, disponible ${formatQty(avail, p.unit)}"
             >
               <div class="tile-top-row">
                 ${
@@ -159,10 +214,10 @@ export function renderPOSCatalogContentHTML(allFiltered, st, ui) {
                       src="${escapeHTML(imgSrc)}"
                       alt="${escapeHTML(p.name)}"
                       class="tile-thumb-img"
+                      data-prod-name="${escapeHTML(p.name)}"
                       data-sku="${escapeHTML(p.sku)}"
                       data-color="${escapeHTML(p.color_tag || 'slate')}"
                       loading="lazy"
-                      onerror="window.handleProductImageError && window.handleProductImageError(this)"
                     />
                   </div>
                 `
@@ -174,7 +229,7 @@ export function renderPOSCatalogContentHTML(allFiltered, st, ui) {
                     ${stockBadge}
                   </div>
                   <div class="tile-name" title="${escapeHTML(p.name)}">${escapeHTML(p.name)}</div>
-                  <div class="tile-barcode-sub">${escapeHTML(p.category_name || 'Sin categoría')}${p.barcode ? ` · EAN ${escapeHTML(p.barcode)}` : ''}</div>
+                  <div class="tile-barcode-sub">${escapeHTML(p.category_name || 'Sin categoría')}${p.barcode ? ` · ${escapeHTML(p.barcode)}` : ''}</div>
                 </div>
               </div>
               <div class="tile-bottom">
@@ -184,10 +239,10 @@ export function renderPOSCatalogContentHTML(allFiltered, st, ui) {
                 </div>
                 ${
                   inCart
-                    ? `<span class="tile-cart-qty">${inCart.quantity} en ticket</span>`
+                    ? `<span class="tile-cart-qty">${formatQty(inCart.quantity, p.unit)}</span>`
                     : p.next_lot_number
-                    ? `<span class="tile-lot-hint">Lote ${escapeHTML(p.next_lot_number)}</span>`
-                    : ''
+                      ? `<span class="tile-lot-hint">Lote ${escapeHTML(p.next_lot_number)}</span>`
+                      : ''
                 }
               </div>
             </button>
@@ -211,42 +266,44 @@ export function renderPOSCatalogContentHTML(allFiltered, st, ui) {
 
 export function renderPOSViewHTML(st) {
   const ui = getUISettingsSync()
-  const owner = isOwner(st.user)
   const allFiltered = getFilteredPOSProducts(st)
   const rowsHTML = renderPOSCatalogContentHTML(allFiltered, st, ui)
 
   const categories = st.categories || []
-  const { subtotal, total, itemsCount } = calculateCartTotals(st.cart)
+  const { subtotal, discount, taxRate, taxAmount, total, itemsCount } = calculateCartTotals(
+    st.cart,
+    st.saleDiscount,
+    st.saleTaxRate
+  )
 
-  const receivedNum =
-    st.paymentMethod === 'efectivo' && st.amountReceived !== ''
-      ? Number(st.amountReceived)
-      : total
-  const changeAmount =
-    st.paymentMethod === 'efectivo' && st.amountReceived !== ''
-      ? calculateChange(receivedNum, total)
-      : 0
+  const hasCashTyped = st.paymentMethod === 'efectivo' && st.amountReceived !== ''
+  const receivedNum = hasCashTyped ? Number(st.amountReceived) : total
+  const cashShortfall = hasCashTyped && Number.isFinite(receivedNum) && receivedNum < total ? roundMoney(total - receivedNum) : 0
+  const changeAmount = hasCashTyped && cashShortfall === 0 ? calculateChange(receivedNum, total) : 0
+
+  // Desglose pago mixto
+  const mixedCashNum = st.mixedCashAmount !== '' ? Math.max(0, roundMoney(st.mixedCashAmount)) : 0
+  const mixedTransferAuto = roundMoney(Math.max(0, total - mixedCashNum))
 
   const selectedProd = st.posSelectedProductId
     ? (st.products || []).find((p) => p.id === st.posSelectedProductId)
     : null
   const traySubtotal = selectedProd
-    ? roundMoney((st.posSelectedQty || 1) * selectedProd.sale_price)
+    ? roundMoney((st.posSelectedQty || getUnitStep(selectedProd.unit)) * selectedProd.sale_price)
     : 0
-
 
   const cartHTML =
     st.cart.length === 0
       ? `
         <div class="cart-empty-state">
           <p>Sin artículos en el ticket actual</p>
-          <small>Toca un producto, presiona / para buscar o usa el escáner.</small>
+          <small>Toca cualquier producto para agregarlo al instante, presiona / para buscar o escanea un código.</small>
         </div>
       `
       : st.cart
           .map((item) => {
             const bulk = isBulkUnit(item.unit)
-            const lineSubtotal = Math.round(Number(item.unit_price) * Number(item.quantity))
+            const lineSubtotal = roundMoney(Number(item.unit_price) * Number(item.quantity))
             return `
               <div class="cart-line">
                 <div class="cart-line-main">
@@ -263,8 +320,8 @@ export function renderPOSViewHTML(st) {
                   <button
                     type="button"
                     class="btn-icon btn-icon-subtle"
-                    data-cart-remove="${item.product_id}"
-                    aria-label="Eliminar línea"
+                    data-cart-remove="${escapeHTML(item.product_id)}"
+                    aria-label="Eliminar ${escapeHTML(item.name)} del ticket"
                   >
                     ${icon('trash', 14)}
                   </button>
@@ -272,21 +329,21 @@ export function renderPOSViewHTML(st) {
 
                 <div class="cart-line-controls">
                   <div class="qty-control-group">
-                    <button type="button" class="qty-btn" data-cart-dec="${item.product_id}" aria-label="Disminuir cantidad">
+                    <button type="button" class="qty-btn" data-cart-dec="${escapeHTML(item.product_id)}" aria-label="Disminuir cantidad">
                       ${icon('minus', 12)}
                     </button>
                     <input
                       type="number"
-                      inputmode="decimal"
+                      inputmode="${bulk ? 'decimal' : 'numeric'}"
                       class="qty-input"
                       step="${bulk ? '0.001' : '1'}"
                       min="${bulk ? '0.001' : '1'}"
                       max="${item.available_stock}"
                       value="${item.quantity}"
-                      data-cart-input="${item.product_id}"
+                      data-cart-input="${escapeHTML(item.product_id)}"
                       aria-label="Cantidad de ${escapeHTML(item.name)}"
                     />
-                    <button type="button" class="qty-btn" data-cart-inc="${item.product_id}" aria-label="Aumentar cantidad">
+                    <button type="button" class="qty-btn" data-cart-inc="${escapeHTML(item.product_id)}" aria-label="Aumentar cantidad">
                       ${icon('plus', 12)}
                     </button>
                   </div>
@@ -298,20 +355,30 @@ export function renderPOSViewHTML(st) {
           .join('')
 
   const tv = st.transferVerification
+  const safeTvPhoto = tv ? sanitizeImageSrc(tv.photo_data_url, '') : ''
   const show50vhDock = Boolean(ui.inlineMobileScanner)
+  const isDigitalSelected = DIGITAL_METHODS.has(st.paymentMethod)
+  const accountHint =
+    st.paymentMethod === 'nequi' && ui.nequiAccount
+      ? `Nequi negocio: ${ui.nequiAccount}`
+      : st.paymentMethod === 'daviplata' && ui.daviplataAccount
+        ? `Daviplata negocio: ${ui.daviplataAccount}`
+        : st.paymentMethod === 'bancolombia' && ui.bancolombiaAccount
+          ? `Bancolombia negocio: ${ui.bancolombiaAccount}`
+          : ''
 
   return `
     <div class="pos-layout">
-      <!-- Panel Izquierdo: Lector 50% de pantalla opcional + Buscador + Catálogo -->
+      <!-- Panel Izquierdo: Escáner 50vh opcional + Buscador + Catálogo -->
       <section class="pos-catalog-panel" aria-label="Catálogo de productos disponibles">
         ${
           show50vhDock
             ? `
-          <div id="pos-50vh-scanner-dock" class="pos-50vh-scanner-dock" aria-label="Lector de código de barras ocupando el 50% de la pantalla">
+          <div id="pos-50vh-scanner-dock" class="pos-50vh-scanner-dock" aria-label="Lector de código de barras en pantalla">
             <div class="scanner-50vh-header">
               <div class="scanner-50vh-title">
                 ${icon('barcode', 16)}
-                <span>Lector de Barras Activo (50% Pantalla)</span>
+                <span>Lector de Barras Activo</span>
               </div>
               <button type="button" class="btn btn-ghost btn-xs" id="btn-close-50vh-scanner">
                 Cerrar Cámara
@@ -323,7 +390,7 @@ export function renderPOSViewHTML(st) {
                 id="input-50vh-barcode"
                 type="text"
                 placeholder="Escanea o escribe código EAN / SKU..."
-                value="${escapeHTML((st.products || [])[0]?.barcode || '')}"
+                autocomplete="off"
               />
               <button type="submit" class="btn btn-primary btn-sm">Registrar</button>
             </form>
@@ -339,7 +406,7 @@ export function renderPOSViewHTML(st) {
               id="pos-search-input"
               type="search"
               value="${escapeHTML(st.posSearch)}"
-              placeholder="Buscar producto por nombre, SKU o código de barras..."
+              placeholder="Buscar producto, SKU o código de barras..."
               autocomplete="off"
               aria-label="Buscar producto en catálogo"
             />
@@ -359,16 +426,16 @@ export function renderPOSViewHTML(st) {
               type="button"
               class="btn ${show50vhDock ? 'btn-primary' : 'btn-outline'} btn-sm"
               id="btn-toggle-50vh-scanner"
-              title="Activar cámara lectora ocupando el 50% de la pantalla"
+              title="Activar cámara lectora integrada en el POS"
             >
               ${icon('camera', 15)}
-              <span>Cámara 50%</span>
+              <span>Cámara</span>
             </button>
             <button
               type="button"
               class="btn btn-outline btn-sm"
               id="btn-pos-barcode-camera"
-              title="Abrir modal de escáner de código de barras"
+              title="Abrir escáner de código de barras"
             >
               ${icon('barcode', 15)}
               <span>Escanear</span>
@@ -380,7 +447,7 @@ export function renderPOSViewHTML(st) {
               title="${st.activeShift ? `Turno Abierto · Efectivo esperado: ${formatCOP(st.activeShift.expected_cash)}` : 'Abrir turno de caja con base inicial'}"
             >
               ${icon('pos', 15)}
-              <span>${st.activeShift ? `Caja (${formatCOP(st.activeShift.expected_cash)})` : 'Abrir Caja'}</span>
+              <span>${st.activeShift ? `Caja ${formatCOP(st.activeShift.expected_cash)}` : 'Abrir Caja'}</span>
             </button>
             <button type="button" class="btn btn-outline btn-sm" id="btn-pos-my-sales">
               ${icon('sales', 15)}
@@ -394,23 +461,28 @@ export function renderPOSViewHTML(st) {
         <div class="category-filter-bar" role="tablist" aria-label="Filtrar por categoría">
           <button
             type="button"
+            role="tab"
+            aria-selected="${st.posCategory === 'ALL' ? 'true' : 'false'}"
             class="filter-chip ${st.posCategory === 'ALL' ? 'active' : ''}"
             data-pos-cat="ALL"
           >
             Todos (${(st.products || []).filter((p) => p.is_active).length})
           </button>
           ${categories
-            .map(
-              (c) => `
+            .map((c) => {
+              const isAct = String(st.posCategory) === String(c.id)
+              return `
               <button
                 type="button"
-                class="filter-chip ${String(st.posCategory) === String(c.id) ? 'active' : ''}"
-                data-pos-cat="${c.id}"
+                role="tab"
+                aria-selected="${isAct ? 'true' : 'false'}"
+                class="filter-chip ${isAct ? 'active' : ''}"
+                data-pos-cat="${escapeHTML(c.id)}"
               >
                 ${escapeHTML(c.name)}
               </button>
             `
-            )
+            })
             .join('')}
         </div>
 
@@ -421,12 +493,12 @@ export function renderPOSViewHTML(st) {
         ${
           selectedProd
             ? `
-          <div class="pos-mobile-selection-tray" id="pos-mobile-selection-tray" role="region" aria-label="Confirmación de selección para el pulgar">
+          <div class="pos-mobile-selection-tray liquid-glass-surface" id="pos-mobile-selection-tray" role="region" aria-label="Selector de cantidad a granel">
             <div class="pos-tray-prod-row">
               <div class="pos-tray-prod-info">
                 <strong class="pos-tray-name">${escapeHTML(selectedProd.name)}</strong>
                 <div class="pos-tray-meta">
-                  <span>${formatCOP(selectedProd.sale_price)} · Disponible: ${selectedProd.available_stock} ${escapeHTML(selectedProd.unit)}</span>
+                  <span>${formatCOP(selectedProd.sale_price)} / ${escapeHTML(selectedProd.unit)} · Disp: ${formatQty(selectedProd.available_stock, selectedProd.unit)}</span>
                 </div>
               </div>
               <button type="button" class="btn-icon btn-icon-subtle" id="btn-tray-cancel" aria-label="Cancelar selección">
@@ -439,7 +511,7 @@ export function renderPOSViewHTML(st) {
                 <button type="button" class="qty-btn" id="btn-tray-dec" aria-label="Disminuir cantidad">
                   ${icon('minus', 13)}
                 </button>
-                <span class="pos-tray-qty-val" id="tray-qty-display">${formatQty(st.posSelectedQty || 1, selectedProd.unit)}</span>
+                <span class="pos-tray-qty-val" id="tray-qty-display">${formatQty(st.posSelectedQty || getUnitStep(selectedProd.unit), selectedProd.unit)}</span>
                 <button type="button" class="qty-btn" id="btn-tray-inc" aria-label="Aumentar cantidad">
                   ${icon('plus', 13)}
                 </button>
@@ -447,7 +519,7 @@ export function renderPOSViewHTML(st) {
 
               <button type="button" class="btn btn-primary pos-tray-submit-btn" id="btn-tray-confirm-add">
                 ${icon('plus', 16)}
-                <span>Agregar al carrito (${formatCOP(traySubtotal)})</span>
+                <span>Agregar (${formatCOP(traySubtotal)})</span>
               </button>
             </div>
           </div>
@@ -456,15 +528,15 @@ export function renderPOSViewHTML(st) {
         }
       </section>
 
-      <!-- Panel Derecho: Ticket, Verificador de Transferencias y Botón Gigante para el Pulgar -->
-      <aside class="pos-ticket-panel ${st.mobileTicketOpen ? 'mobile-drawer-open' : ''}" aria-label="Ticket de venta">
+      <!-- Panel Derecho: Ticket, Descuentos/IVA, Pagos Colombianos y Cobro Rápido -->
+      <aside class="pos-ticket-panel ${st.mobileTicketOpen ? 'mobile-drawer-open liquid-glass-drawer' : ''}" aria-label="Ticket de venta" ${st.mobileTicketOpen ? '' : ''}>
         <header class="ticket-header">
           <div class="ticket-header-title-wrap">
             <div class="ticket-title-row">
               <h2 class="ticket-title">Orden de Venta</h2>
               ${itemsCount > 0 ? `<span class="status-badge badge-accent">${itemsCount}</span>` : ''}
             </div>
-            <span class="ticket-subtitle">Salida automática por lote (FEFO / FIFO)</span>
+            <span class="ticket-subtitle">Descuento automático FEFO / FIFO</span>
           </div>
           <div class="header-actions-group">
             ${
@@ -486,22 +558,30 @@ export function renderPOSViewHTML(st) {
           <div class="payment-selector">
             <div class="payment-header-row">
               <span class="section-micro-label">Método de pago</span>
-              <button
-                type="button"
-                class="btn btn-outline btn-xs"
-                id="btn-verify-transfer"
-                title="Capturar foto de transferencia Nequi o Bancolombia con la cámara trasera"
-              >
-                ${icon('camera', 13)}
-                <span>Verificar Transferencia</span>
-              </button>
+              ${
+                isDigitalSelected || st.paymentMethod === 'mixto'
+                  ? `
+                <button
+                  type="button"
+                  class="btn btn-outline btn-xs"
+                  id="btn-verify-transfer"
+                  title="Adjuntar captura o referencia de transferencia para conciliación"
+                >
+                  ${icon('camera', 13)}
+                  <span>${tv ? 'Editar Comprobante' : 'Adjuntar Comprobante'}</span>
+                </button>
+              `
+                  : ''
+              }
             </div>
 
-            <div class="payment-Segmented">
+            <div class="payment-Segmented" role="radiogroup" aria-label="Seleccionar método de pago">
               ${PAYMENT_METHODS.map(
                 (pm) => `
                   <button
                     type="button"
+                    role="radio"
+                    aria-checked="${st.paymentMethod === pm.code ? 'true' : 'false'}"
                     class="segment-btn ${st.paymentMethod === pm.code ? 'active' : ''}"
                     data-pos-pay="${pm.code}"
                   >
@@ -510,23 +590,36 @@ export function renderPOSViewHTML(st) {
                 `
               ).join('')}
             </div>
+
+            ${
+              accountHint
+                ? `<div class="payment-account-hint">${icon('info', 13)} <span>${escapeHTML(accountHint)}</span></div>`
+                : ''
+            }
           </div>
 
           ${
-            tv
+            tv && (isDigitalSelected || st.paymentMethod === 'mixto')
               ? `
               <div class="transfer-verified-card">
-                <img src="${tv.photo_data_url}" alt="Evidencia transferencia" class="transfer-thumb-mini" />
+                ${safeTvPhoto ? `<img src="${escapeHTML(safeTvPhoto)}" alt="Evidencia transferencia" class="transfer-thumb-mini" />` : `<div class="transfer-thumb-mini transfer-thumb-icon">${icon('check', 16)}</div>`}
                 <div class="transfer-verified-info">
-                  <strong>Transferencia ${escapeHTML(tv.channel)} verificada</strong>
-                  <span class="mono">${escapeHTML(tv.timestamp_display)}</span>
+                  <strong>${escapeHTML(tv.channel)} · ${escapeHTML(getPaymentStateLabel(tv.verification_mode))}</strong>
+                  <span class="mono">${tv.reference ? `Ref: ${escapeHTML(tv.reference)} · ` : ''}${escapeHTML(tv.timestamp_display || '')}</span>
                 </div>
-                <button type="button" class="btn-icon btn-icon-subtle" id="btn-remove-transfer-verif" title="Quitar evidencia">
+                <button type="button" class="btn-icon btn-icon-subtle" id="btn-remove-transfer-verif" aria-label="Quitar registro de transferencia">
                   ${icon('close', 13)}
                 </button>
               </div>
             `
-              : ''
+              : isDigitalSelected && st.cart.length > 0
+                ? `
+              <div class="payment-honest-note">
+                ${icon('info', 13)}
+                <span>Registrado manualmente (sin confirmación bancaria automática).</span>
+              </div>
+            `
+                : ''
           }
 
           ${
@@ -545,16 +638,53 @@ export function renderPOSViewHTML(st) {
                       <input
                         id="pos-cash-input"
                         type="number"
+                        inputmode="numeric"
                         min="0"
                         step="any"
                         placeholder="${Math.round(total)}"
                         value="${escapeHTML(st.amountReceived)}"
                       />
                     </div>
-                    <div class="change-box">
-                      <span>Cambio a devolver</span>
-                      <strong>${formatCOP(changeAmount)}</strong>
+                    <div class="change-box ${cashShortfall > 0 ? 'change-box-shortfall' : ''}" id="pos-change-box">
+                      <span id="pos-change-label">${cashShortfall > 0 ? 'Faltan' : 'Cambio a devolver'}</span>
+                      <strong id="pos-change-value">${formatCOP(cashShortfall > 0 ? cashShortfall : changeAmount)}</strong>
                     </div>
+                  </div>
+                </div>
+              `
+              : ''
+          }
+
+          ${
+            st.paymentMethod === 'mixto' && st.cart.length > 0
+              ? `
+                <div class="cash-calculator mixed-payment-box">
+                  <div class="form-row-2">
+                    <div class="form-field compact">
+                      <label for="pos-mixed-cash">Parte en Efectivo (COP)</label>
+                      <input
+                        id="pos-mixed-cash"
+                        type="number"
+                        inputmode="numeric"
+                        min="1"
+                        step="any"
+                        placeholder="Ej. ${Math.round(total / 2)}"
+                        value="${escapeHTML(st.mixedCashAmount)}"
+                      />
+                    </div>
+                    <div class="form-field compact">
+                      <label for="pos-mixed-channel">Canal Digital</label>
+                      <select id="pos-mixed-channel">
+                        <option value="nequi" ${st.mixedTransferChannel === 'nequi' ? 'selected' : ''}>Nequi</option>
+                        <option value="bancolombia" ${st.mixedTransferChannel === 'bancolombia' ? 'selected' : ''}>Bancolombia</option>
+                        <option value="daviplata" ${st.mixedTransferChannel === 'daviplata' ? 'selected' : ''}>Daviplata</option>
+                        <option value="transferencia" ${st.mixedTransferChannel === 'transferencia' ? 'selected' : ''}>Transferencia</option>
+                      </select>
+                    </div>
+                  </div>
+                  <div class="mixed-balance-readout" id="pos-mixed-balance">
+                    <span>Saldo por transferencia:</span>
+                    <strong>${formatCOP(mixedTransferAuto)}</strong>
                   </div>
                 </div>
               `
@@ -564,13 +694,36 @@ export function renderPOSViewHTML(st) {
           ${
             st.cart.length > 0
               ? `
+                <div class="pos-adjustments-row">
+                  <div class="form-field compact">
+                    <label for="pos-discount-input">Descuento ($)</label>
+                    <input
+                      id="pos-discount-input"
+                      type="number"
+                      inputmode="numeric"
+                      min="0"
+                      max="${Math.round(subtotal)}"
+                      step="100"
+                      placeholder="0"
+                      value="${escapeHTML(st.saleDiscount)}"
+                    />
+                  </div>
+                  <div class="form-field compact">
+                    <label for="pos-tax-select">IVA opcional</label>
+                    <select id="pos-tax-select">
+                      <option value="0" ${Number(st.saleTaxRate) === 0 ? 'selected' : ''}>0% (Exento)</option>
+                      <option value="5" ${Number(st.saleTaxRate) === 5 ? 'selected' : ''}>5%</option>
+                      <option value="19" ${Number(st.saleTaxRate) === 19 ? 'selected' : ''}>19%</option>
+                    </select>
+                  </div>
+                </div>
                 <div class="pos-notes-row">
                   <input
                     id="pos-sale-notes"
                     type="text"
                     class="pos-notes-input"
                     value="${escapeHTML(st.saleNotes)}"
-                    placeholder="Nota opcional del comprobante (ej. Cliente, domicilio)..."
+                    placeholder="Nota opcional del comprobante (cliente, domicilio)..."
                     aria-label="Observación opcional de la venta"
                   />
                 </div>
@@ -583,9 +736,19 @@ export function renderPOSViewHTML(st) {
               <span>Subtotal (${itemsCount} líneas)</span>
               <span>${formatCOP(subtotal)}</span>
             </div>
+            ${
+              discount > 0
+                ? `<div class="summary-row summary-discount"><span>Descuento</span><span>-${formatCOP(discount)}</span></div>`
+                : ''
+            }
+            ${
+              taxAmount > 0
+                ? `<div class="summary-row"><span>IVA (${taxRate}%)</span><span>${formatCOP(taxAmount)}</span></div>`
+                : ''
+            }
             <div class="summary-row total">
               <span>Total a cobrar</span>
-              <strong>${formatCOP(total)}</strong>
+              <strong id="pos-grand-total">${formatCOP(total)}</strong>
             </div>
           </div>
 
@@ -593,16 +756,12 @@ export function renderPOSViewHTML(st) {
             let submitBtnText = `Cobrar Ahora (${formatCOP(total)}) [F2]`
             let submitBtnDisabled = st.cart.length === 0
             let submitBtnIcon = 'check'
-            let submitBtnClass = 'btn btn-primary btn-block btn-thumb-giant'
+            const submitBtnClass = 'btn btn-primary btn-block btn-thumb-giant'
 
             if (saleSubmissionPhase === 'submitting') {
               submitBtnText = 'Guardando venta...'
               submitBtnDisabled = true
               submitBtnIcon = 'clock'
-            } else if (saleSubmissionPhase === 'success') {
-              submitBtnText = 'Venta registrada'
-              submitBtnDisabled = true
-              submitBtnIcon = 'check'
             } else if (saleSubmissionPhase === 'error') {
               submitBtnText = `Reintentar cobro (${formatCOP(total)})`
               submitBtnDisabled = st.cart.length === 0
@@ -639,12 +798,27 @@ export function renderPOSViewHTML(st) {
 }
 
 export function bindPOSViewEvents(root, refreshCatalogAndContext) {
+  ensureHIDBarcodeWedge()
+
   const searchInput = root.querySelector('#pos-search-input')
   const clearSearchBtn = root.querySelector('#btn-pos-clear-search')
   let activeKeyboardIndex = -1
   let isConfirmingTrayAdd = false
 
   function bindCatalogTiles() {
+    // Fallback seguro de imágenes sin atributos inline onerror= (compatible con CSP estricta)
+    root.querySelectorAll('.tile-thumb-img').forEach((img) => {
+      img.addEventListener('error', () => {
+        if (img.dataset.fallbackApplied === '1') return
+        img.dataset.fallbackApplied = '1'
+        img.src = buildAestheticFallbackSVG(
+          img.dataset.prodName || img.alt || 'Producto',
+          img.dataset.sku || 'ITEM',
+          img.dataset.color || 'slate'
+        )
+      })
+    })
+
     const tiles = root.querySelectorAll('[data-pos-tile]')
     tiles.forEach((tile) => {
       let touchStartX = 0
@@ -668,9 +842,7 @@ export function bindPOSViewEvents(root, refreshCatalogAndContext) {
           if (!e.touches || !e.touches[0]) return
           const dx = Math.abs(e.touches[0].clientX - touchStartX)
           const dy = Math.abs(e.touches[0].clientY - touchStartY)
-          if (dx > 8 || dy > 8) {
-            wasSwipe = true
-          }
+          if (dx > 8 || dy > 8) wasSwipe = true
         },
         { passive: true }
       )
@@ -686,29 +858,51 @@ export function bindPOSViewEvents(root, refreshCatalogAndContext) {
         if (!prod) return
 
         const isMobile = window.matchMedia('(max-width: 900px)').matches
-        if (isMobile) {
-          // On mobile, tap selects the product and displays thumb-friendly confirmation tray
-          setState({ posSelectedProductId: pid, posSelectedQty: 1 })
-        } else {
-          // On desktop, click adds directly to cart
-          const res = addProductToCart(st.cart, prod, 1)
-          if (!res.ok) {
-            showToast('error', res.error)
-            return
-          }
-          currentOperationId = null
-          setState({ cart: res.cart })
+        if (isMobile && isBulkUnit(prod.unit)) {
+          // Para productos a granel en móvil (kg/lb/lt/gr), abrir selector de cantidad con pulgar
+          setState({ posSelectedProductId: pid, posSelectedQty: getUnitStep(prod.unit) })
+          return
         }
+
+        // 1 toque instantáneo tanto en PC como en móvil para venta simple <= 7s
+        const step = getUnitStep(prod.unit)
+        const res = addProductToCart(st.cart, prod, step)
+        if (!res.ok) {
+          showToast('error', res.error)
+          return
+        }
+        currentOperationId = null
+        setState({ cart: res.cart })
       })
+    })
+
+    // Reenlazar botones dinámicos dentro de .pos-catalog-scroll
+    root.querySelector('#btn-pos-reset-filters')?.addEventListener('click', () => {
+      const st = getState()
+      st.posSearch = ''
+      if (searchInput) searchInput.value = ''
+      setState({ posSearch: '', posCategory: 'ALL', posVisibleLimit: 60 })
+      document.querySelector('#pos-search-input')?.focus()
+    })
+
+    root.querySelector('#btn-pos-load-more')?.addEventListener('click', () => {
+      const cur = getState().posVisibleLimit || 60
+      setState({ posVisibleLimit: cur + 80 })
+    })
+
+    root.querySelector('#btn-empty-pos-create-first')?.addEventListener('click', () => {
+      if (!isOwner(getState().user)) {
+        showToast('error', 'Solo el Dueño puede crear productos.')
+        return
+      }
+      openProductFormModal(null, refreshCatalogAndContext)
     })
 
     activeKeyboardIndex = -1
   }
 
   function updateCatalogDom(seq = null) {
-    if (seq !== null && seq !== searchSequenceId) {
-      return
-    }
+    if (seq !== null && seq !== searchSequenceId) return
     const st = getState()
     const allFiltered = getFilteredPOSProducts(st)
     const scrollContainer = root.querySelector('.pos-catalog-scroll')
@@ -727,18 +921,17 @@ export function bindPOSViewEvents(root, refreshCatalogAndContext) {
 
   bindCatalogTiles()
 
-  // Tray cancellation
+  // Tray a granel en móvil
   root.querySelector('#btn-tray-cancel')?.addEventListener('click', () => {
     setState({ posSelectedProductId: null, posSelectedQty: 1 })
   })
 
-  // Tray quantity stepper
   root.querySelector('#btn-tray-dec')?.addEventListener('click', () => {
     const st = getState()
     const prod = (st.products || []).find((p) => p.id === st.posSelectedProductId)
     if (!prod) return
     const step = getUnitStep(prod.unit)
-    const cur = st.posSelectedQty || 1
+    const cur = st.posSelectedQty || step
     const next = Math.max(step, roundQty(cur - step, prod.unit))
     setState({ posSelectedQty: next })
   })
@@ -748,7 +941,7 @@ export function bindPOSViewEvents(root, refreshCatalogAndContext) {
     const prod = (st.products || []).find((p) => p.id === st.posSelectedProductId)
     if (!prod) return
     const step = getUnitStep(prod.unit)
-    const cur = st.posSelectedQty || 1
+    const cur = st.posSelectedQty || step
     const next = roundQty(cur + step, prod.unit)
     if (next > Number(prod.available_stock || 0)) {
       showToast(
@@ -760,7 +953,6 @@ export function bindPOSViewEvents(root, refreshCatalogAndContext) {
     setState({ posSelectedQty: next })
   })
 
-  // Tray confirm add with double-tap protection
   root.querySelector('#btn-tray-confirm-add')?.addEventListener('click', () => {
     if (isConfirmingTrayAdd) return
     isConfirmingTrayAdd = true
@@ -768,23 +960,23 @@ export function bindPOSViewEvents(root, refreshCatalogAndContext) {
       const st = getState()
       const prod = (st.products || []).find((p) => p.id === st.posSelectedProductId)
       if (!prod) return
-      const qty = st.posSelectedQty || 1
+      const qty = st.posSelectedQty || getUnitStep(prod.unit)
       const res = addProductToCart(st.cart, prod, qty)
       if (!res.ok) {
         showToast('error', res.error)
       } else {
         currentOperationId = null
-        showToast('ok', `Agregado al ticket: ${prod.name} (${formatQty(qty, prod.unit)})`, 2000)
+        showToast('ok', `Agregado: ${prod.name} (${formatQty(qty, prod.unit)})`, 4500)
         setState({ cart: res.cart, posSelectedProductId: null, posSelectedQty: 1 })
       }
     } finally {
       setTimeout(() => {
         isConfirmingTrayAdd = false
-      }, 350)
+      }, 300)
     }
   })
 
-  // Live search without destroying searchInput DOM, guarded by sequence token
+  // Búsqueda en vivo sin destruir el foco del input
   searchInput?.addEventListener('input', (e) => {
     const seq = ++searchSequenceId
     const st = getState()
@@ -792,9 +984,7 @@ export function bindPOSViewEvents(root, refreshCatalogAndContext) {
     updateCatalogDom(seq)
   })
 
-  // Keyboard navigation & desktop Enter add
   searchInput?.addEventListener('keydown', (e) => {
-    const isMobile = window.matchMedia('(max-width: 900px)').matches
     const tiles = Array.from(root.querySelectorAll('.pos-product-tile:not([disabled])'))
 
     if (e.key === 'ArrowDown') {
@@ -825,28 +1015,18 @@ export function bindPOSViewEvents(root, refreshCatalogAndContext) {
       e.preventDefault()
       const st = getState()
 
-      if (isMobile) {
-        // Mobile Enter: blur keyboard, never auto-add
-        searchInput.blur()
-        const filtered = getFilteredPOSProducts(st)
-        if (filtered.length === 1) {
-          setState({ posSelectedProductId: filtered[0].id, posSelectedQty: 1 })
-        }
-        return
-      }
-
-      // Desktop Enter
       if (activeKeyboardIndex >= 0 && tiles[activeKeyboardIndex]) {
         const pid = tiles[activeKeyboardIndex].getAttribute('data-pos-tile')
         const prod = (st.products || []).find((p) => p.id === pid)
         if (prod) {
-          const res = addProductToCart(st.cart, prod, 1)
+          const res = addProductToCart(st.cart, prod, getUnitStep(prod.unit))
           if (!res.ok) {
             showToast('error', res.error)
           } else {
-            showToast('ok', `Agregado: ${prod.name}`, 1500)
             currentOperationId = null
+            showToast('ok', `Agregado: ${prod.name}`, 4500)
             setState({ cart: res.cart })
+            requestAnimationFrame(() => document.querySelector('#pos-search-input')?.focus())
           }
         }
         return
@@ -869,15 +1049,16 @@ export function bindPOSViewEvents(root, refreshCatalogAndContext) {
         return
       }
 
-      const res = addProductToCart(st.cart, target, 1)
+      const res = addProductToCart(st.cart, target, getUnitStep(target.unit))
       if (!res.ok) {
         showToast('error', res.error)
       } else {
         currentOperationId = null
-        showToast('ok', `Agregado: ${target.name}`, 1500)
+        showToast('ok', `Agregado: ${target.name}`, 4500)
         st.posSearch = ''
         if (searchInput) searchInput.value = ''
         setState({ cart: res.cart, posSearch: '' })
+        requestAnimationFrame(() => document.querySelector('#pos-search-input')?.focus())
       }
     }
   })
@@ -892,22 +1073,6 @@ export function bindPOSViewEvents(root, refreshCatalogAndContext) {
     }
     updateCatalogDom(seq)
     setState({ posSearch: '' }, false)
-  })
-
-  root.querySelector('#btn-pos-reset-filters')?.addEventListener('click', () => {
-    const st = getState()
-    st.posSearch = ''
-    if (searchInput) searchInput.value = ''
-    setState({ posSearch: '', posCategory: 'ALL', posVisibleLimit: 60 })
-    document.querySelector('#pos-search-input')?.focus()
-  })
-
-  root.querySelector('#btn-empty-pos-create-first')?.addEventListener('click', () => {
-    if (!isOwner(getState().user)) {
-      showToast('error', 'Solo el Dueño puede crear productos.')
-      return
-    }
-    openProductFormModal(null, refreshCatalogAndContext)
   })
 
   root.querySelector('#btn-pos-barcode-camera')?.addEventListener('click', () => {
@@ -932,33 +1097,51 @@ export function bindPOSViewEvents(root, refreshCatalogAndContext) {
 
   root.querySelector('#form-50vh-quick-scan')?.addEventListener('submit', (e) => {
     e.preventDefault()
-    const code = root.querySelector('#input-50vh-barcode')?.value
-    handleScannedCode(code)
+    const inp = root.querySelector('#input-50vh-barcode')
+    const code = inp?.value
+    const found = handleScannedCode(code)
+    if (found && inp) inp.value = ''
   })
 
-  // Si el dock 50% de pantalla está activo, inicializar cámara en #pos-50vh-reader-box
+  // Montaje seguro del escáner embebido con debounce y detección de desmontaje DOM
   const dockReader = root.querySelector('#pos-50vh-reader-box')
-  if (dockReader && typeof window.Html5Qrcode === 'function' && !inlineScannerRunning) {
-    try {
-      inlineHtml5Scanner = new window.Html5Qrcode('pos-50vh-reader-box')
-      inlineHtml5Scanner
-        .start(
-          { facingMode: 'environment' },
-          { fps: 10, qrbox: { width: 220, height: 110 } },
-          (decodedText) => {
-            handleScannedCode(decodedText)
-          },
-          () => {}
-        )
-        .then(() => {
-          inlineScannerRunning = true
-        })
-        .catch(() => {
-          dockReader.innerHTML = `<div class="scanner-fallback-msg">Visor 50vh activo (usa el campo inferior si tu equipo no tiene cámara conectada).</div>`
-        })
-    } catch {
-      dockReader.innerHTML = `<div class="scanner-fallback-msg">Visor 50vh activo.</div>`
+  if (dockReader) {
+    if (inlineScannerRunning && inlineScannerMountNode !== dockReader) {
+      inlineScannerRunning = false
+      inlineHtml5Scanner = null
     }
+    if (typeof window.Html5Qrcode === 'function' && !inlineScannerRunning) {
+      inlineScannerMountNode = dockReader
+      try {
+        inlineHtml5Scanner = new window.Html5Qrcode('pos-50vh-reader-box')
+        inlineHtml5Scanner
+          .start(
+            { facingMode: 'environment' },
+            { fps: 10, qrbox: { width: 220, height: 110 } },
+            (decodedText) => {
+              const clean = String(decodedText || '').trim()
+              const now = Date.now()
+              if (!clean || (clean === lastInlineCode && now - lastInlineAt < 1200)) return
+              lastInlineCode = clean
+              lastInlineAt = now
+              handleScannedCode(clean)
+            },
+            () => {}
+          )
+          .then(() => {
+            inlineScannerRunning = true
+          })
+          .catch(() => {
+            inlineScannerRunning = false
+            dockReader.innerHTML = `<div class="scanner-fallback-msg">Cámara no disponible: ingresa o escanea el código EAN abajo.</div>`
+          })
+      } catch {
+        inlineScannerRunning = false
+        dockReader.innerHTML = `<div class="scanner-fallback-msg">Visor listo para entrada manual de códigos.</div>`
+      }
+    }
+  } else if (inlineScannerRunning) {
+    stopInline50vhScanner()
   }
 
   root.querySelector('#btn-close-mobile-ticket')?.addEventListener('click', () => {
@@ -966,17 +1149,13 @@ export function bindPOSViewEvents(root, refreshCatalogAndContext) {
   })
 
   root.querySelector('#btn-verify-transfer')?.addEventListener('click', () => {
-    const { total } = calculateCartTotals(getState().cart)
+    const st = getState()
+    const { total } = calculateCartTotals(st.cart, st.saleDiscount, st.saleTaxRate)
     openTransferVerifierModal(total)
   })
 
   root.querySelector('#btn-remove-transfer-verif')?.addEventListener('click', () => {
     setState({ transferVerification: null })
-  })
-
-  root.querySelector('#btn-pos-load-more')?.addEventListener('click', () => {
-    const cur = getState().posVisibleLimit || 60
-    setState({ posVisibleLimit: cur + 80 })
   })
 
   root.querySelectorAll('[data-pos-cat]').forEach((btn) => {
@@ -991,8 +1170,7 @@ export function bindPOSViewEvents(root, refreshCatalogAndContext) {
       const st = getState()
       const prod = st.products.find((p) => p.id === pid)
       if (!prod) return
-      const step = getUnitStep(prod.unit)
-      const res = addProductToCart(st.cart, prod, step)
+      const res = addProductToCart(st.cart, prod, getUnitStep(prod.unit))
       if (!res.ok) showToast('error', res.error)
       currentOperationId = null
       setState({ cart: res.cart })
@@ -1005,8 +1183,7 @@ export function bindPOSViewEvents(root, refreshCatalogAndContext) {
       const st = getState()
       const item = st.cart.find((c) => c.product_id === pid)
       if (!item) return
-      const step = getUnitStep(item.unit)
-      const next = updateCartItemQty(st.cart, pid, item.quantity - step)
+      const next = updateCartItemQty(st.cart, pid, item.quantity - getUnitStep(item.unit))
       currentOperationId = null
       setState({ cart: next })
     })
@@ -1040,7 +1217,15 @@ export function bindPOSViewEvents(root, refreshCatalogAndContext) {
 
   root.querySelector('#btn-pos-clear-cart')?.addEventListener('click', () => {
     currentOperationId = null
-    setState({ cart: [], amountReceived: '', saleNotes: '', transferVerification: null })
+    setState({
+      cart: [],
+      amountReceived: '',
+      saleDiscount: '',
+      saleTaxRate: 0,
+      mixedCashAmount: '',
+      saleNotes: '',
+      transferVerification: null,
+    })
   })
 
   root.querySelectorAll('[data-pos-pay]').forEach((btn) => {
@@ -1050,13 +1235,23 @@ export function bindPOSViewEvents(root, refreshCatalogAndContext) {
         localStorage.setItem('kairo_preferred_payment_method', method)
       }
       saleSubmissionPhase = 'idle'
-      setState({ paymentMethod: method })
-      if (method === 'nequi' || method === 'bancolombia' || method === 'daviplata') {
-        const st = getState()
-        if (st.cart.length > 0 && !st.transferVerification) {
-          const { total } = calculateCartTotals(st.cart)
-          openTransferVerifierModal(total)
-        }
+      const patch = { paymentMethod: method }
+      if (method === 'efectivo') {
+        patch.transferVerification = null
+      }
+      setState(patch)
+
+      // Solo abrir modal de evidencia automáticamente si el dueño activó el requisito obligatorio
+      const ui = getUISettingsSync()
+      const st = getState()
+      if (
+        ui.requireTransferPhoto &&
+        DIGITAL_METHODS.has(method) &&
+        st.cart.length > 0 &&
+        !st.transferVerification
+      ) {
+        const { total } = calculateCartTotals(st.cart, st.saleDiscount, st.saleTaxRate)
+        openTransferVerifierModal(total)
       }
     })
   })
@@ -1067,12 +1262,61 @@ export function bindPOSViewEvents(root, refreshCatalogAndContext) {
     })
   })
 
+  // Cálculo de cambio/faltante en tiempo real SIN destruir DOM ni perder cursor
   root.querySelector('#pos-cash-input')?.addEventListener('input', (e) => {
-    setState({ amountReceived: e.target.value })
-    const el = document.querySelector('#pos-cash-input')
-    if (el) {
-      el.focus()
+    const rawVal = e.target.value
+    setState({ amountReceived: rawVal }, false)
+    const st = getState()
+    const { total } = calculateCartTotals(st.cart, st.saleDiscount, st.saleTaxRate)
+    const box = root.querySelector('#pos-change-box')
+    const lbl = root.querySelector('#pos-change-label')
+    const valEl = root.querySelector('#pos-change-value')
+    if (!box || !lbl || !valEl) return
+    if (rawVal === '') {
+      box.classList.remove('change-box-shortfall')
+      lbl.textContent = 'Cambio a devolver'
+      valEl.textContent = formatCOP(0)
+      return
     }
+    const num = Number(rawVal)
+    if (Number.isFinite(num) && num < total) {
+      box.classList.add('change-box-shortfall')
+      lbl.textContent = 'Faltan'
+      valEl.textContent = formatCOP(roundMoney(total - num))
+    } else {
+      box.classList.remove('change-box-shortfall')
+      lbl.textContent = 'Cambio a devolver'
+      valEl.textContent = formatCOP(calculateChange(num, total))
+    }
+  })
+
+  // Pago mixto en vivo
+  root.querySelector('#pos-mixed-cash')?.addEventListener('input', (e) => {
+    const raw = e.target.value
+    setState({ mixedCashAmount: raw }, false)
+    const st = getState()
+    const { total } = calculateCartTotals(st.cart, st.saleDiscount, st.saleTaxRate)
+    const cashVal = Math.max(0, roundMoney(raw))
+    const balanceEl = root.querySelector('#pos-mixed-balance strong')
+    if (balanceEl) {
+      balanceEl.textContent = formatCOP(roundMoney(Math.max(0, total - cashVal)))
+    }
+  })
+
+  root.querySelector('#pos-mixed-channel')?.addEventListener('change', (e) => {
+    setState({ mixedTransferChannel: e.target.value }, false)
+  })
+
+  // Descuento e IVA
+  root.querySelector('#pos-discount-input')?.addEventListener('change', (e) => {
+    const val = e.target.value
+    currentOperationId = null
+    setState({ saleDiscount: val })
+  })
+
+  root.querySelector('#pos-tax-select')?.addEventListener('change', (e) => {
+    currentOperationId = null
+    setState({ saleTaxRate: Number(e.target.value) || 0 })
   })
 
   root.querySelector('#pos-sale-notes')?.addEventListener('input', (e) => {
@@ -1104,35 +1348,61 @@ export function bindPOSViewEvents(root, refreshCatalogAndContext) {
   bindKairoReminderEvents(root)
 }
 
-let isSubmittingSale = false
-let currentOperationId = null
-
 export async function submitCurrentSale(refreshCatalogAndContext) {
   const st = getState()
   if (!st.cart.length || isSubmittingSale) return
 
   const ui = getUISettingsSync()
-  const { total } = calculateCartTotals(st.cart)
+  const { discount, taxRate, total } = calculateCartTotals(
+    st.cart,
+    st.saleDiscount,
+    st.saleTaxRate
+  )
 
   if (
     ui.requireTransferPhoto &&
-    (st.paymentMethod === 'nequi' || st.paymentMethod === 'bancolombia' || st.paymentMethod === 'daviplata') &&
-    !st.transferVerification
+    DIGITAL_METHODS.has(st.paymentMethod) &&
+    !st.transferVerification?.photo_data_url
   ) {
     showToast(
       'error',
-      'Debes capturar la foto de verificación de transferencia antes de confirmar la venta.'
+      'Tienes activo el requisito de comprobante fotográfico. Adjunta la imagen antes de cobrar.'
     )
     openTransferVerifierModal(total)
     return
   }
 
-  if (st.paymentMethod === 'efectivo' && st.amountReceived !== '') {
-    const rec = Number(st.amountReceived)
-    if (!Number.isFinite(rec) || rec < total) {
-      showToast('error', `El monto recibido (${formatCOP(rec)}) es menor al total (${formatCOP(total)}).`)
+  let paymentBreakdown = null
+  let amountReceivedPayload = total
+
+  if (st.paymentMethod === 'efectivo') {
+    if (st.amountReceived !== '') {
+      const rec = Number(st.amountReceived)
+      if (!Number.isFinite(rec) || rec < total) {
+        showToast(
+          'error',
+          `Efectivo insuficiente: recibiste ${formatCOP(rec)} y faltan ${formatCOP(roundMoney(total - rec))}.`
+        )
+        return
+      }
+      amountReceivedPayload = rec
+    }
+  } else if (st.paymentMethod === 'mixto') {
+    const cashPart = roundMoney(st.mixedCashAmount)
+    const transferPart = roundMoney(total - cashPart)
+    if (cashPart <= 0 || transferPart <= 0) {
+      showToast(
+        'error',
+        `Para pago mixto ingresa un monto en efectivo mayor a $0 y menor al total (${formatCOP(total)}).`
+      )
       return
     }
+    paymentBreakdown = {
+      cash_amount: cashPart,
+      transfer_amount: transferPart,
+      transfer_channel: st.mixedTransferChannel || 'nequi',
+    }
+    amountReceivedPayload = total
   }
 
   saleSubmissionPhase = 'submitting'
@@ -1151,12 +1421,15 @@ export async function submitCurrentSale(refreshCatalogAndContext) {
     const payload = {
       client_operation_id: currentOperationId,
       payment_method: st.paymentMethod,
-      amount_received:
-        st.paymentMethod === 'efectivo' && st.amountReceived !== ''
-          ? Number(st.amountReceived)
-          : total,
+      amount_received: amountReceivedPayload,
+      discount_amount: discount,
+      tax_rate: taxRate,
+      payment_breakdown: paymentBreakdown,
       notes: st.saleNotes || '',
-      transfer_verification: st.transferVerification || null,
+      transfer_verification:
+        DIGITAL_METHODS.has(st.paymentMethod) || st.paymentMethod === 'mixto'
+          ? st.transferVerification || null
+          : null,
       items: st.cart.map((c) => ({
         product_id: c.product_id,
         quantity: c.quantity,
@@ -1165,15 +1438,16 @@ export async function submitCurrentSale(refreshCatalogAndContext) {
 
     const sale = await registerSaleRequest(payload)
     currentOperationId = null
-    saleSubmissionPhase = 'success'
-    if (btn) {
-      btn.innerHTML = `${icon('check', 18)} <span>Venta registrada</span>`
-    }
+    // Resetear fase ANTES de setState para que el botón jamás quede bloqueado
+    saleSubmissionPhase = 'idle'
 
     setState(
       {
         cart: [],
         amountReceived: '',
+        saleDiscount: '',
+        saleTaxRate: 0,
+        mixedCashAmount: '',
         saleNotes: '',
         transferVerification: null,
         mobileTicketOpen: false,
@@ -1182,9 +1456,8 @@ export async function submitCurrentSale(refreshCatalogAndContext) {
       true
     )
 
-    showToast('ok', `Venta ${sale.folio} registrada por ${formatCOP(sale.total)}.`)
+    showToast('ok', `Venta ${sale.folio} registrada por ${formatCOP(sale.total)}.`, 5500)
     openSaleReceiptModal(sale)
-    saleSubmissionPhase = 'idle'
 
     if (typeof refreshCatalogAndContext === 'function') {
       refreshCatalogAndContext().catch(() => {})
@@ -1192,10 +1465,6 @@ export async function submitCurrentSale(refreshCatalogAndContext) {
   } catch (err) {
     saleSubmissionPhase = 'error'
     showToast('error', err.message || 'Error al registrar la venta.')
-    if (btn) {
-      btn.disabled = false
-      btn.innerHTML = `${icon('refresh', 18)} <span>Reintentar cobro (${formatCOP(total)})</span>`
-    }
     setState({})
   } finally {
     isSubmittingSale = false
@@ -1205,7 +1474,7 @@ export async function submitCurrentSale(refreshCatalogAndContext) {
 function openMyRecentSalesModal(salesList) {
   const rows =
     salesList.length === 0
-      ? `<tr><td colspan="5" class="empty-cell">No has registrado ventas todavía en tu turno.</td></tr>`
+      ? `<tr><td colspan="5" class="empty-cell">No has registrado ventas todavía.</td></tr>`
       : salesList
           .slice(0, 25)
           .map((s) => {
@@ -1213,17 +1482,22 @@ function openMyRecentSalesModal(salesList) {
               dateStyle: 'short',
               timeStyle: 'short',
             })
+            const evBadge = s.transfer_verification
+              ? `<span class="status-badge badge-info">${escapeHTML(
+                  s.transfer_verification.photo_data_url ? 'Foto adjunta' : 'Reg. manual'
+                )}</span>`
+              : ''
             return `
               <tr>
                 <td><strong>${escapeHTML(s.folio)}</strong></td>
                 <td>${escapeHTML(dt)}</td>
                 <td>
-                  <span class="status-badge badge-neutral">${escapeHTML(s.payment_method_name)}</span>
-                  ${s.transfer_verification ? `<span class="status-badge badge-success">Foto verificada</span>` : ''}
+                  <span class="status-badge badge-neutral">${escapeHTML(s.payment_method_name || s.payment_method)}</span>
+                  ${evBadge}
                 </td>
                 <td class="num"><strong>${formatCOP(s.total)}</strong></td>
                 <td class="actions-cell">
-                  <button type="button" class="btn btn-outline btn-xs" data-view-receipt="${s.id}">Comprobante</button>
+                  <button type="button" class="btn btn-outline btn-xs" data-view-receipt="${escapeHTML(s.id)}">Comprobante</button>
                 </td>
               </tr>
             `

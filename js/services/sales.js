@@ -1,15 +1,17 @@
 import { createLocalSale, getFilteredSalesLocal } from '../core/localStore.js'
 import { getState } from '../state.js'
-import { apiRequest, ApiError, getStoredToken } from '../core/api.js'
+import { apiRequest, ApiError } from '../core/api.js'
 
 export function generateClientOpId() {
-  return `op-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return `op-${crypto.randomUUID()}`
+  }
+  return `op-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`
 }
 
 export async function registerSaleRequest(payload) {
   const st = getState()
-  const token = getStoredToken()
-  if (token || st.backendConnected) {
+  if (st.backendConnected) {
     if (st.isOnline === false) {
       throw new ApiError(
         'Sin conexión a internet. La venta no se ha guardado aún; tu carrito permanece intacto para reintentar al recuperar red.',
@@ -23,13 +25,11 @@ export async function registerSaleRequest(payload) {
     if (res?.sale) return res.sale
     throw new ApiError('El servidor no confirmó el guardado de la venta.', 500)
   }
-  const currentUser = st.user
-  return createLocalSale(payload, currentUser)
+  return createLocalSale(payload, st.user)
 }
 
 export async function fetchSales(filters = {}) {
-  const token = getStoredToken()
-  if (token) {
+  if (getState().backendConnected) {
     try {
       const params = new URLSearchParams()
       if (filters.date_from) params.set('date_from', filters.date_from)
@@ -44,15 +44,16 @@ export async function fetchSales(filters = {}) {
       if (res?.sales) return res
     } catch (err) {
       if (err instanceof ApiError && (err.status === 401 || err.status === 403)) throw err
-      if (getState().backendConnected) {
-        return { sales: getState().sales || [], summary: getState().salesSummary }
-      }
+      return { sales: getState().sales || [], summary: getState().salesSummary }
     }
   }
   return getFilteredSalesLocal(filters, getState().user)
 }
 
 export async function voidSaleRequest(saleId, payload) {
+  if (!getState().backendConnected) {
+    throw new ApiError('La anulación auditada requiere conexión con el servidor Kairo POS.', 503)
+  }
   const res = await apiRequest(`/api/sales/${encodeURIComponent(saleId)}/void`, {
     method: 'POST',
     body: payload,
@@ -60,4 +61,25 @@ export async function voidSaleRequest(saleId, payload) {
   return res.sale
 }
 
+export async function createPartialReturnRequest(saleId, payload) {
+  if (!getState().backendConnected) {
+    throw new ApiError('Las devoluciones parciales requieren conexión con el servidor Kairo POS.', 503)
+  }
+  const res = await apiRequest(`/api/sales/${encodeURIComponent(saleId)}/return`, {
+    method: 'POST',
+    body: payload,
+  })
+  return res.sale
+}
 
+export async function registerSalePrintRequest(saleId) {
+  if (!getState().backendConnected || !saleId) return null
+  try {
+    const res = await apiRequest(`/api/sales/${encodeURIComponent(saleId)}/print`, {
+      method: 'POST',
+    })
+    return res?.sale || null
+  } catch {
+    return null
+  }
+}

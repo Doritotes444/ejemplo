@@ -8,11 +8,13 @@ import {
   ensureBaseCategories,
   exportAllLocalDataSync,
 } from './localStore.js'
-import { apiRequest, setStoredToken, getStoredToken, ApiError } from './api.js'
+import { apiRequest, setStoredToken, ApiError } from './api.js'
+import { getState } from '../state.js'
 
 /**
- * Gestión de Autenticación, Google Auth, Onboarding de Tienda y Sesión
- * Conecta con el backend SQLite ACID /api/auth/* con respaldo local en localStorage.
+ * Gestión de Autenticación, Google Auth, Perfil del Negocio y Sesión.
+ * Conecta con el backend SQLite ACID (/api/auth/* y /api/store) usando cookies HttpOnly;
+ * mantiene respaldo local únicamente en despliegues estáticos (ej. GitHub Pages sin backend).
  */
 
 const CONNECTED_ORIGIN_KEY = 'kairo_connected_origin'
@@ -37,6 +39,8 @@ export async function fetchAuthStatus() {
       }
       if (activeUser) {
         setActiveSessionSync(activeUser)
+      } else {
+        setActiveSessionSync(null)
       }
       return {
         backend_connected: true,
@@ -72,7 +76,7 @@ export async function fetchAuthStatus() {
         google_oauth_mode: 'simulated_test',
       }
     }
-    // Modo demo estático (ej. GitHub Pages): usar almacenamiento local
+    // Modo demo estático (ej. GitHub Pages sin servidor API)
   }
 
   const profile = getStoredProfileSync()
@@ -93,24 +97,21 @@ export async function fetchAuthStatus() {
 }
 
 export async function setupOwnerAccount(payload) {
-  try {
+  if (getState().backendConnected) {
     const res = await apiRequest('/api/auth/setup', {
       method: 'POST',
       body: payload,
     })
-    if (res?.token) {
-      setStoredToken(res.token)
+    if (res?.user) {
+      if (res.token) setStoredToken(res.token)
       setActiveSessionSync(res.user)
-      if (res.user.store) {
-        saveStoreProfileSync(res.user.store)
-      }
+      if (res.user.store) saveStoreProfileSync(res.user.store)
       return {
         store_profile: res.user.store,
         user: res.user,
       }
     }
-  } catch (err) {
-    if (err instanceof ApiError) throw err
+    throw new ApiError('El servidor no confirmó la creación de la cuenta.', 500)
   }
 
   const { profile, user } = await registerStoreOnboarding(payload)
@@ -121,21 +122,18 @@ export async function setupOwnerAccount(payload) {
 }
 
 export async function loginWithCredentials(username, password) {
-  try {
+  if (getState().backendConnected) {
     const res = await apiRequest('/api/auth/login', {
       method: 'POST',
       body: { username, password },
     })
-    if (res?.token) {
-      setStoredToken(res.token)
+    if (res?.user) {
+      if (res.token) setStoredToken(res.token)
       setActiveSessionSync(res.user)
-      if (res.user.store) {
-        saveStoreProfileSync(res.user.store)
-      }
+      if (res.user.store) saveStoreProfileSync(res.user.store)
       return { user: res.user }
     }
-  } catch (err) {
-    if (err instanceof ApiError) throw err
+    throw new ApiError('No se pudo iniciar sesión en el servidor.', 401)
   }
 
   const user = await authenticateLocalUser(username, password)
@@ -147,12 +145,10 @@ export async function loginWithGooglePayload(googlePayload) {
     method: 'POST',
     body: googlePayload,
   })
-  if (res?.token) {
-    setStoredToken(res.token)
+  if (res?.user) {
+    if (res.token) setStoredToken(res.token)
     setActiveSessionSync(res.user)
-    if (res.user?.store) {
-      saveStoreProfileSync(res.user.store)
-    }
+    if (res.user?.store) saveStoreProfileSync(res.user.store)
   }
   return res
 }
@@ -162,19 +158,46 @@ export async function completeGoogleRegistrationRequest(payload) {
     method: 'POST',
     body: payload,
   })
-  if (res?.token) {
-    setStoredToken(res.token)
+  if (res?.user) {
+    if (res.token) setStoredToken(res.token)
     setActiveSessionSync(res.user)
-    if (res.user?.store) {
-      saveStoreProfileSync(res.user.store)
-    }
+    if (res.user?.store) saveStoreProfileSync(res.user.store)
   }
   return res
 }
 
+export async function updateStoreProfileRequest(payload) {
+  if (getState().backendConnected) {
+    const res = await apiRequest('/api/store', {
+      method: 'PUT',
+      body: payload,
+    })
+    if (res?.store) {
+      saveStoreProfileSync(res.store)
+      return res.store
+    }
+    throw new ApiError('No se pudo actualizar el perfil del negocio.', 500)
+  }
+  const current = getStoredProfileSync() || {}
+  const updated = { ...current, ...payload, updated_at: new Date().toISOString() }
+  saveStoreProfileSync(updated)
+  return updated
+}
+
+export async function changeOwnPasswordRequest(payload) {
+  if (!getState().backendConnected) {
+    throw new ApiError('El cambio de contraseña requiere conexión al servidor Kairo POS.', 503)
+  }
+  const res = await apiRequest('/api/auth/change-password', {
+    method: 'POST',
+    body: payload,
+  })
+  if (res?.token) setStoredToken(res.token)
+  return res
+}
+
 export async function migrateLocalDataToServer() {
-  const token = getStoredToken()
-  if (!token) return null
+  if (!getState().backendConnected) return null
   const localData = await exportAllLocalDataSync()
   if (!localData || (!localData.products?.length && !localData.sales?.length)) {
     return null
@@ -191,10 +214,11 @@ export async function migrateLocalDataToServer() {
 }
 
 export async function logoutSession() {
-  try {
-    await apiRequest('/api/auth/logout', { method: 'POST' })
-  } catch {}
+  if (getState().backendConnected) {
+    try {
+      await apiRequest('/api/auth/logout', { method: 'POST' })
+    } catch {}
+  }
   setStoredToken('')
   setActiveSessionSync(null)
 }
-

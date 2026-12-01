@@ -1,22 +1,14 @@
 /**
- * js/ui/reviews.js — Sistema de Reseñas Privado ("Muro de Reseñas")
- * Exclusivo para usuarios autenticados dentro de /app (nunca expuesto en la Landing pública).
+ * js/ui/reviews.js — Muro de Reseñas Privado por Negocio (persistido en SQLite /api/reviews).
  */
 
-import { getPrivateReviewsLocal, createPrivateReviewLocal } from '../core/localStore.js'
+import { fetchReviews, createReviewRequest } from '../services/reviews.js'
 import { getState, setState, showToast } from '../state.js'
+import { escapeHTML } from '../utils/sanitize.js'
 import { icon } from './icons.js'
 
-function escapeHTML(str) {
-  return String(str ?? '')
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-}
-
 function renderStarsHTML(rating) {
-  const n = Math.min(5, Math.max(1, Math.round(Number(rating || 5))))
+  const n = Math.min(5, Math.max(0, Math.round(Number(rating || 0))))
   let html = ''
   for (let i = 1; i <= 5; i++) {
     html += `<span class="star-glyph ${i <= n ? 'star-filled' : 'star-empty'}">${icon('star', 14)}</span>`
@@ -29,76 +21,75 @@ export function renderReviewsViewHTML(st) {
 
   const reviews = st.reviews || []
   const selectedRating = st.reviewDraftRating || 5
-  const avg =
-    reviews.length > 0
-      ? (reviews.reduce((acc, r) => acc + Number(r.rating || 5), 0) / reviews.length).toFixed(1)
-      : '5.0'
+  const hasReviews = reviews.length > 0
+  const avg = hasReviews
+    ? (reviews.reduce((acc, r) => acc + Number(r.rating || 5), 0) / reviews.length).toFixed(1)
+    : '—'
+  const storeName = st.storeProfile?.store_name || st.user?.store?.store_name || 'Mi Negocio'
 
-  const wallCardsHTML =
-    reviews.length === 0
-      ? `<div class="empty-state"><p class="empty-title">Sé el primero en publicar en el Muro de Reseñas privado</p></div>`
-      : reviews
-          .map((r) => {
-            const dt = new Date(r.created_at).toLocaleString('es-CO', {
-              dateStyle: 'medium',
-              timeStyle: 'short',
-            })
-            return `
-              <article class="review-wall-card">
-                <div class="review-card-top">
-                  <div class="review-author-block">
-                    <div class="review-avatar">${escapeHTML(String(r.author_name || 'U')[0].toUpperCase())}</div>
-                    <div>
-                      <strong class="review-author-name">${escapeHTML(r.author_name)}</strong>
-                      <div class="review-author-meta">
-                        <span class="status-badge badge-neutral">${escapeHTML(r.author_role)}</span>
-                        <span>·</span>
-                        <span>${escapeHTML(r.store_name)}</span>
-                      </div>
+  const wallCardsHTML = !hasReviews
+    ? `<div class="empty-state"><p class="empty-title">Aún no hay comentarios registrados en este negocio</p><p class="empty-subtitle">Registra observaciones del equipo sobre el POS, el escáner o el control de inventario.</p></div>`
+    : reviews
+        .map((r) => {
+          const dt = new Date(r.created_at).toLocaleString('es-CO', {
+            dateStyle: 'medium',
+            timeStyle: 'short',
+          })
+          return `
+            <article class="review-wall-card">
+              <div class="review-card-top">
+                <div class="review-author-block">
+                  <div class="review-avatar">${escapeHTML(String(r.author_name || 'U')[0].toUpperCase())}</div>
+                  <div>
+                    <strong class="review-author-name">${escapeHTML(r.author_name)}</strong>
+                    <div class="review-author-meta">
+                      <span class="status-badge badge-neutral">${escapeHTML(r.author_role || 'Equipo')}</span>
+                      <span>·</span>
+                      <span>${escapeHTML(r.store_name || storeName)}</span>
                     </div>
                   </div>
-                  <div class="review-stars-row" aria-label="Calificación ${r.rating} de 5">
-                    ${renderStarsHTML(r.rating)}
-                  </div>
                 </div>
-
-                <p class="review-comment-body">"${escapeHTML(r.comment)}"</p>
-
-                <div class="review-card-footer">
-                  <span class="review-category-pill">${escapeHTML(r.category || 'General')}</span>
-                  <span class="review-date-text">${escapeHTML(dt)}</span>
+                <div class="review-stars-row" aria-label="Calificación ${r.rating} de 5">
+                  ${renderStarsHTML(r.rating)}
                 </div>
-              </article>
-            `
-          })
-          .join('')
+              </div>
+
+              <p class="review-comment-body">"${escapeHTML(r.comment)}"</p>
+
+              <div class="review-card-footer">
+                <span class="review-category-pill">${escapeHTML(r.category || 'General')}</span>
+                <span class="review-date-text">${escapeHTML(dt)}</span>
+              </div>
+            </article>
+          `
+        })
+        .join('')
 
   return `
     <section class="admin-section">
       <header class="section-header-bar">
         <div>
-          <span class="status-tag">Comunidad Interna · Acceso Privado Autenticado</span>
-          <h1 class="page-title">Muro de Reseñas de TiendApp</h1>
-          <p class="page-subtitle">Espacio privado exclusivo para Dueños y Tenderos con sesión activa. Tus comentarios se almacenan localmente en IndexedDB.</p>
+          <span class="status-tag">Bitácora Interna · Acceso Privado Autenticado</span>
+          <h1 class="page-title">Muro de Reseñas de Kairo</h1>
+          <p class="page-subtitle">Espacio interno del equipo para evaluar velocidad en caja, escáner e inventario.${st.backendConnected ? ' Guardado en la base de datos del negocio.' : ''}</p>
         </div>
         <div class="reviews-score-pill">
           <div class="score-big">${avg}</div>
           <div>
-            <div class="review-stars-row">${renderStarsHTML(Math.round(Number(avg)))}</div>
-            <small>${reviews.length} reseña(s) verificadas</small>
+            <div class="review-stars-row">${renderStarsHTML(hasReviews ? Math.round(Number(avg)) : 0)}</div>
+            <small>${hasReviews ? `${reviews.length} registro(s) reales` : 'Sin reseñas aún'}</small>
           </div>
         </div>
       </header>
 
       <div class="reviews-layout-grid">
-        <!-- Formulario para dejar reseña -->
         <aside class="review-composer-card">
-          <h2 class="subsection-title">Publicar Nueva Reseña</h2>
-          <p class="page-subtitle">Comparte tu experiencia operativa con el POS, el lector de cámara o el control de lotes.</p>
+          <h2 class="subsection-title">Publicar Comentario Operativo</h2>
+          <p class="page-subtitle">Registra mejoras o feedback real del punto de venta.</p>
 
           <form id="form-private-review" class="form-stack">
             <div class="form-field">
-              <label>Calificación de tu experiencia *</label>
+              <label>Calificación *</label>
               <div class="interactive-stars-picker" id="review-star-picker">
                 ${[1, 2, 3, 4, 5]
                   .map(
@@ -121,35 +112,34 @@ export function renderReviewsViewHTML(st) {
             <div class="form-field">
               <label for="review-category">Módulo evaluado</label>
               <select id="review-category">
-                <option value="Velocidad del POS">Velocidad del POS Mobile-First</option>
-                <option value="Escáner de Cámara">Escáner de Código de Barras y Cámara</option>
-                <option value="Control de Inventario">Control de Lotes FEFO/FIFO y Kardex</option>
-                <option value="Diseño y Usabilidad">Diseño Minimalista y Modo Oscuro</option>
-                <option value="General">Experiencia General TiendApp</option>
+                <option value="Velocidad del POS">Velocidad del POS</option>
+                <option value="Escáner de Cámara">Escáner de Código de Barras</option>
+                <option value="Control de Inventario">Control de Lotes FEFO y Kardex</option>
+                <option value="Diseño y Usabilidad">Diseño, Contraste y Modo Móvil</option>
+                <option value="General">Experiencia General Kairo</option>
               </select>
             </div>
 
             <div class="form-field">
-              <label for="review-comment">Tu reseña *</label>
+              <label for="review-comment">Tu comentario *</label>
               <textarea
                 id="review-comment"
                 rows="4"
                 required
-                minlength="4"
-                placeholder="Escribe aquí cómo ha sido tu experiencia operando con TiendApp..."
+                minlength="5"
+                placeholder="Describe qué funcionó bien o qué se puede agilizar en caja..."
               ></textarea>
             </div>
 
             <button type="submit" class="btn btn-primary btn-block" id="btn-submit-review">
               ${icon('message', 15)}
-              <span>Publicar en el Muro Privado</span>
+              <span>Publicar Comentario</span>
             </button>
           </form>
         </aside>
 
-        <!-- Muro de Reseñas -->
         <div class="reviews-wall-column">
-          <h2 class="subsection-title">Reseñas Publicadas en la Aplicación</h2>
+          <h2 class="subsection-title">Comentarios Registrados</h2>
           <div id="reviews-wall-grid" class="reviews-wall-grid">
             ${wallCardsHTML}
           </div>
@@ -176,15 +166,15 @@ export function bindReviewsViewEvents(root) {
     const rating = st.reviewDraftRating || 5
 
     try {
-      await createPrivateReviewLocal({ comment, category, rating }, st.user)
-      const updatedReviews = await getPrivateReviewsLocal()
+      await createReviewRequest({ comment, category, rating })
+      const updatedReviews = await fetchReviews()
       setState({
         reviews: updatedReviews,
         reviewDraftRating: 5,
       })
-      showToast('ok', 'Tu reseña fue publicada en el Muro Privado.')
+      showToast('ok', 'Comentario guardado en el muro privado del negocio.', 4500)
     } catch (err) {
-      showToast('error', err.message || 'No se pudo publicar la reseña.')
+      showToast('error', err.message || 'No se pudo publicar el comentario.')
     }
   })
 }

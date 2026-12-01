@@ -9,7 +9,9 @@ export const UNIDADES_GRANEL = new Set([
   'lb',
   'libra',
   'lt',
+  'l',
   'litro',
+  'g',
   'gr',
   'gramo',
   'ml',
@@ -23,7 +25,7 @@ export function isBulkUnit(unidad) {
 
 export function getUnitStep(unidad) {
   const u = String(unidad || '').trim().toLowerCase()
-  if (u === 'gr' || u === 'gramo' || u === 'ml') return 50
+  if (u === 'gr' || u === 'g' || u === 'gramo' || u === 'ml') return 50
   if (isBulkUnit(u)) return 0.25
   return 1
 }
@@ -37,18 +39,19 @@ export function roundQty(value, unidad = null) {
   return Math.round(num * 1000) / 1000
 }
 
-export function formatQty(value, unidad = 'unidad') {
-  const q = roundQty(value)
+export function formatQty(value, unidad = 'und') {
+  const q = roundQty(value, unidad)
   const text = q.toLocaleString('es-CO', {
     minimumFractionDigits: 0,
-    maximumFractionDigits: 3,
+    maximumFractionDigits: isBulkUnit(unidad) ? 3 : 0,
   })
   return unidad ? `${text} ${unidad}` : text
 }
 
-export function clampQty(value, maxAvailable) {
-  const q = roundQty(value)
-  const max = roundQty(maxAvailable)
+export function clampQty(value, maxAvailable, unidad = null) {
+  const q = roundQty(value, unidad)
+  const max = roundQty(maxAvailable, unidad)
   if (q <= 0 || max <= 0) return 0
-  return Math.min(q, max)
+  const clamped = Math.min(q, max)
+  return unidad && !isBulkUnit(unidad) ? Math.floor(clamped) : roundQty(clamped)
 }

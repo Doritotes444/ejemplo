@@ -2,10 +2,11 @@ import { initTheme } from './core/theme.js'
 import { isOwner } from './core/permissions.js'
 import { initRouter, parseCurrentRoute, navigateTo } from './core/router.js'
 import { fetchAuthStatus } from './core/session.js'
+import { setStoredToken } from './core/api.js'
 import {
-  getPrivateReviewsLocal,
   getUISettingsSync,
   generateSystemAlertsSync,
+  setActiveSessionSync,
 } from './core/localStore.js'
 import {
   getState,
@@ -20,63 +21,114 @@ import { fetchInventoryMovements } from './services/inventory.js'
 import { fetchSales } from './services/sales.js'
 import { fetchUsers } from './services/users.js'
 import { fetchCashShifts } from './services/shifts.js'
+import { fetchReviews } from './services/reviews.js'
 import { renderAppShell, bindKeyboardShortcuts } from './ui/shell.js'
 
 /**
- * Inicializador Principal de TiendApp POS & Inventario en /app/.
+ * Inicializador Principal de Kairo POS & Inventario en /app/.
  */
 
-export async function refreshAllData() {
+let refreshInFlight = false
+
+export async function refreshAllData(options = {}) {
   const st = getState()
   if (!st.user) return
+  if (refreshInFlight && !options.force) return
+  refreshInFlight = true
 
-  const owner = isOwner(st.user)
-  const [categories, products, reviews, shiftsData] = await Promise.all([
-    fetchCategories(),
-    fetchProducts(owner),
-    getPrivateReviewsLocal(),
-    fetchCashShifts(),
-  ])
+  try {
+    // Guardar posición de scroll antes de refrescar
+    const mainEl = typeof document !== 'undefined' ? document.querySelector('.app-main') : null
+    const catalogScrollEl =
+      typeof document !== 'undefined' ? document.querySelector('.pos-catalog-scroll') : null
+    const savedMainScroll = mainEl ? mainEl.scrollTop : 0
+    const savedCatalogScroll = catalogScrollEl ? catalogScrollEl.scrollTop : 0
 
-  const patch = {
-    categories,
-    products,
-    reviews,
-    activeShift: shiftsData?.active_shift || null,
-    shiftHistory: shiftsData?.history || [],
-  }
-
-  if (owner) {
-    const [lots, movements, salesData, users] = await Promise.all([
-      fetchLots(),
-      fetchInventoryMovements(),
-      fetchSales({
-        date_from: st.salesFilterFrom,
-        date_to: st.salesFilterTo,
-        user_id: st.salesFilterUser,
-        product_id: st.salesFilterProduct,
-        payment_method: st.salesFilterMethod,
-      }),
-      fetchUsers(),
+    const owner = isOwner(st.user)
+    const [categories, products, reviews, shiftsData] = await Promise.all([
+      fetchCategories(),
+      fetchProducts(owner),
+      fetchReviews(),
+      fetchCashShifts(),
     ])
-    patch.lots = lots
-    patch.movements = movements
-    patch.sales = salesData.sales || []
-    patch.salesSummary = salesData.summary
-    patch.users = users
 
-    generateSystemAlertsSync({
+    const patch = {
+      categories,
       products,
-      lots: patch.lots || [],
-      user: st.user,
-    })
-  }
+      reviews,
+      activeShift: shiftsData?.active_shift || null,
+      shiftHistory: shiftsData?.history || [],
+    }
 
-  setState(patch, false)
-  syncCartWithProducts(products)
-  setState({ cart: getState().cart }, true)
+    if (owner) {
+      const [lots, movements, salesData, users] = await Promise.all([
+        fetchLots(),
+        fetchInventoryMovements({
+          product_id: st.kardexProductFilter,
+          movement_type: st.kardexTypeFilter,
+          date_from: st.kardexDateFrom,
+          date_to: st.kardexDateTo,
+        }),
+        fetchSales({
+          date_from: st.salesFilterFrom,
+          date_to: st.salesFilterTo,
+          user_id: st.salesFilterUser,
+          product_id: st.salesFilterProduct,
+          payment_method: st.salesFilterMethod,
+        }),
+        fetchUsers(),
+      ])
+      patch.lots = lots
+      patch.movements = movements
+      patch.sales = salesData.sales || []
+      patch.salesSummary = salesData.summary || st.salesSummary
+      patch.users = users
+
+      generateSystemAlertsSync({
+        products,
+        lots: patch.lots || [],
+        user: st.user,
+      })
+    }
+
+    setState(patch, false)
+    const cartAdjusted = syncCartWithProducts(products)
+    setState({ cart: getState().cart }, true)
+
+    if (cartAdjusted) {
+      showToast(
+        'info',
+        'El carrito se ajustó automáticamente al stock disponible más reciente.',
+        5000,
+        { title: 'Stock actualizado' }
+      )
+    }
+
+    // Restaurar scroll suavemente
+    if (typeof requestAnimationFrame === 'function') {
+      requestAnimationFrame(() => {
+        const nextMain = document.querySelector('.app-main')
+        const nextCatalog = document.querySelector('.pos-catalog-scroll')
+        if (nextMain && savedMainScroll > 0) nextMain.scrollTop = savedMainScroll
+        if (nextCatalog && savedCatalogScroll > 0) nextCatalog.scrollTop = savedCatalogScroll
+      })
+    }
+  } finally {
+    refreshInFlight = false
+  }
 }
 
+function shouldSkipBackgroundRefresh() {
+  if (typeof document === 'undefined') return true
+  if (document.hidden) return true
+  const activeTag = document.activeElement?.tagName?.toLowerCase() || ''
+  if (activeTag === 'input' || activeTag === 'textarea' || activeTag === 'select') return true
+  if (document.querySelector('.dialog-backdrop')) return true
+  if (document.querySelector('#pos-50vh-reader-box video')) return true
+  const st = getState()
+  if (st.mobileTicketOpen || st.mobileMenuOpen || st.notificationsOpen) return true
+  return false
+}
 
 async function handleAuthenticated(user) {
   const initialRoute = isOwner(user) ? parseCurrentRoute() : 'pos'
@@ -84,22 +136,36 @@ async function handleAuthenticated(user) {
     {
       initialized: true,
       user,
+      storeProfile: user?.store || getState().storeProfile,
       route: initialRoute,
       cart: [],
+      saleDiscount: '',
+      saleTaxRate: 0,
+      mixedCashAmount: '',
+      transferVerification: null,
     },
     false
   )
   navigateTo(initialRoute, true)
-  await refreshAllData()
+  await refreshAllData({ force: true })
 }
 
-function handleLogout() {
+function handleLogout(reasonMessage = '') {
+  setStoredToken('')
+  setActiveSessionSync(null)
   setState({
     user: null,
     cart: [],
     route: 'pos',
     lastCompletedSale: null,
+    transferVerification: null,
+    mobileTicketOpen: false,
+    mobileMenuOpen: false,
+    notificationsOpen: false,
   })
+  if (reasonMessage) {
+    showToast('error', reasonMessage, 0, { title: 'Sesión finalizada' })
+  }
 }
 
 let deferredInstallPrompt = null
@@ -125,13 +191,30 @@ async function bootstrap() {
       'data-density',
       ui.compactDensity ? 'compact' : 'comfortable'
     )
+    document.documentElement.setAttribute(
+      'data-reduced-transparency',
+      ui.reducedTransparency ? 'true' : 'false'
+    )
   }
+
+  const root = document.getElementById('app')
+  const renderNow = () => {
+    renderAppShell(root, {
+      onAuthenticated: handleAuthenticated,
+      onLogout: () => handleLogout(),
+      refreshAll: () => refreshAllData({ force: true }),
+    })
+  }
+
+  // Pintado inicial inmediato (evita pantalla blanca durante fetchAuthStatus)
+  renderNow()
+  subscribe(renderNow)
 
   if (typeof window !== 'undefined') {
     window.addEventListener('online', () => {
       setState({ isOnline: true })
       showToast('ok', 'Conexión a internet restablecida. Ya puedes registrar ventas con el servidor.')
-      refreshAllData().catch(() => {})
+      refreshAllData({ force: true }).catch(() => {})
     })
     window.addEventListener('offline', () => {
       setState({ isOnline: false })
@@ -139,6 +222,15 @@ async function bootstrap() {
         'error',
         'Sin conexión a internet. Tu carrito se conserva intacto; las ventas requieren confirmación del servidor.'
       )
+    })
+    window.addEventListener('kairo:unauthorized', (e) => {
+      const cur = getState()
+      if (cur.user) {
+        handleLogout(
+          e?.detail?.message ||
+            'Tu sesión expiró o fue revocada. Inicia sesión nuevamente para continuar.'
+        )
+      }
     })
     window.addEventListener('kairo:backend-lost', (e) => {
       const cur = getState()
@@ -167,34 +259,33 @@ async function bootstrap() {
       setState({ pwaInstallPromptAvailable: true })
     })
 
-    // Sincronización automática multidispositivo al recuperar foco y cada 6s en segundo plano
+    // Adaptación al teclado virtual móvil vía visualViewport
+    if (window.visualViewport) {
+      const syncViewportHeight = () => {
+        const vv = window.visualViewport
+        if (!vv) return
+        document.documentElement.style.setProperty('--vvh', `${Math.round(vv.height)}px`)
+        const keyboardOpen = window.innerHeight - vv.height > 140
+        document.documentElement.classList.toggle('keyboard-open', keyboardOpen)
+      }
+      window.visualViewport.addEventListener('resize', syncViewportHeight)
+      syncViewportHeight()
+    }
+
+    // Sincronización automática segura al recuperar foco y cada 15s (nunca destruye cámara, selects ni scroll)
     window.addEventListener('focus', () => {
       const cur = getState()
-      if (cur.user && cur.backendConnected && cur.isOnline !== false) {
-        const activeTag = document.activeElement?.tagName?.toLowerCase() || ''
-        if (
-          activeTag !== 'input' &&
-          activeTag !== 'textarea' &&
-          !document.querySelector('.dialog-backdrop')
-        ) {
-          refreshAllData().catch(() => {})
-        }
+      if (cur.user && cur.backendConnected && cur.isOnline !== false && !shouldSkipBackgroundRefresh()) {
+        refreshAllData().catch(() => {})
       }
     })
 
     setInterval(() => {
       const cur = getState()
-      if (cur.user && cur.backendConnected && cur.isOnline !== false) {
-        const activeTag = document.activeElement?.tagName?.toLowerCase() || ''
-        if (
-          activeTag !== 'input' &&
-          activeTag !== 'textarea' &&
-          !document.querySelector('.dialog-backdrop')
-        ) {
-          refreshAllData().catch(() => {})
-        }
+      if (cur.user && cur.backendConnected && cur.isOnline !== false && !shouldSkipBackgroundRefresh()) {
+        refreshAllData().catch(() => {})
       }
-    }, 6000)
+    }, 15000)
 
     if ('serviceWorker' in navigator) {
       try {
@@ -207,19 +298,10 @@ async function bootstrap() {
     }
   }
 
-  const root = document.getElementById('app')
-  subscribe(() => {
-    renderAppShell(root, {
-      onAuthenticated: handleAuthenticated,
-      onLogout: handleLogout,
-      refreshAll: refreshAllData,
-    })
-  })
-
   initRouter(() => {
-    refreshAllData().catch(() => {})
+    refreshAllData({ force: true }).catch(() => {})
   })
-  bindKeyboardShortcuts(refreshAllData)
+  bindKeyboardShortcuts(() => refreshAllData({ force: true }))
 
   try {
     const status = await fetchAuthStatus()
