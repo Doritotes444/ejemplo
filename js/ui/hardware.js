@@ -1,28 +1,31 @@
 /**
- * js/ui/hardware.js — Integración de Hardware (Cámara Trasera, Escáner de Código de Barras y Verificador de Pagos)
- * 1. Lector de Código de Barras vía CDN (html5-qrcode) para agregar productos automáticamente al POS.
- * 2. Verificador de Transferencias (Nequi / Bancolombia): captura frame de <video> en <canvas> con sello de fecha/hora (timestamp).
+ * js/ui/hardware.js — Integración de Hardware (Escáner de Código de Barras y Registro de Comprobantes)
+ * 1. Lector de Código de Barras vía cámara (html5-qrcode / getUserMedia) o entrada directa.
+ * 2. Registro honesto de comprobantes de transferencia (Nequi / Bancolombia / Daviplata / Transferencia)
+ *    sin falsificar confirmaciones bancarias en línea.
  */
 
 import { getState, setState, addProductToCart, showToast } from '../state.js'
 import { openDialog, closeDialog } from './dialog.js'
 import { formatCOP } from '../utils/money.js'
+import { getUnitStep } from '../utils/quantities.js'
+import { escapeHTML, sanitizeImageSrc } from '../utils/sanitize.js'
 import { icon } from './icons.js'
-import { getStoredProfileSync } from '../core/localStore.js'
+import { getStoredProfileSync, getUISettingsSync } from '../core/localStore.js'
 
-function escapeHTML(str) {
-  return String(str ?? '')
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
+let onCartMutatedCallback = null
+
+export function setHardwareCartMutatedHook(cb) {
+  onCartMutatedCallback = typeof cb === 'function' ? cb : null
 }
 
 /**
- * Emite un tono corto de confirmación tipo escáner láser usando Web Audio API
+ * Emite un tono corto de confirmación tipo escáner láser respetando ui.scannerSound.
  */
-function playScannerBeep() {
+export function playScannerBeep() {
   try {
+    const ui = getUISettingsSync()
+    if (ui.scannerSound === false) return
     const AudioCtx = window.AudioContext || window.webkitAudioContext
     if (!AudioCtx) return
     const ctx = new AudioCtx()
@@ -36,13 +39,14 @@ function playScannerBeep() {
     gain.connect(ctx.destination)
     osc.start()
     osc.stop(ctx.currentTime + 0.095)
+    setTimeout(() => ctx.close().catch(() => {}), 200)
   } catch {
     // Ignorar si el navegador bloquea audio sin gesto previo
   }
 }
 
 /**
- * Busca el producto por código de barras o SKU y lo agrega automáticamente al carrito del POS
+ * Busca el producto por código de barras o SKU y lo agrega al carrito del POS.
  */
 export function handleScannedCode(rawCode) {
   const code = String(rawCode || '').trim()
@@ -57,19 +61,37 @@ export function handleScannedCode(rawCode) {
   )
 
   if (!match) {
-    showToast('error', `Código "${code}" no encontrado en el catálogo.`)
+    showToast('error', `Código "${code}" no encontrado en el catálogo activo.`)
     return null
   }
 
-  const res = addProductToCart(st.cart, match, 1)
+  const step = getUnitStep(match.unit)
+  const res = addProductToCart(st.cart, match, step)
   if (!res.ok) {
     showToast('error', res.error)
     return null
   }
+  if (onCartMutatedCallback) onCartMutatedCallback()
   setState({ cart: res.cart })
   playScannerBeep()
-  showToast('ok', `Escaneado: ${match.name} (${formatCOP(match.sale_price)})`)
+  showToast('ok', `Escaneado: ${match.name} (${formatCOP(match.sale_price)})`, 4500)
   return match
+}
+
+export function getPaymentStateLabel(verificationMode) {
+  switch (verificationMode) {
+    case 'EVIDENCIA_FOTO_QR':
+      return 'Comprobante fotográfico adjunto (pendiente conciliación)'
+    case 'CONFIRMADO_PROVEEDOR':
+      return 'Confirmado por proveedor autorizado'
+    case 'PAGO_PENDIENTE':
+      return 'Pago pendiente'
+    case 'RECHAZADO':
+      return 'Rechazado'
+    case 'REVISION_MANUAL':
+    default:
+      return 'Registrado manualmente (sin confirmación bancaria)'
+  }
 }
 
 /**
@@ -89,26 +111,23 @@ export function startCameraBarcodeReader({
     if (stopped) return
     stopped = true
     if (html5ScannerInstance) {
-      try {
-        await html5ScannerInstance.stop()
-        await html5ScannerInstance.clear()
-      } catch {
-        // ignore
-      }
+      const inst = html5ScannerInstance
       html5ScannerInstance = null
+      try {
+        await inst.stop()
+      } catch {}
+      try {
+        await inst.clear()
+      } catch {}
     }
     if (activeStream) {
       try {
         activeStream.getTracks().forEach((t) => {
           try {
             t.stop()
-          } catch {
-            // ignore
-          }
+          } catch {}
         })
-      } catch {
-        // ignore
-      }
+      } catch {}
       activeStream = null
     }
     const container = typeof elementId === 'string' ? document.getElementById(elementId) : elementId
@@ -173,9 +192,7 @@ export function startCameraBarcodeReader({
         activeStream = stream
         const container = typeof elementId === 'string' ? document.getElementById(elementId) : elementId
         if (container) {
-          container.innerHTML = `
-            <video playsinline autoplay muted style="width: 100%; height: 100%; object-fit: cover;"></video>
-          `
+          container.innerHTML = `<video playsinline autoplay muted style="width: 100%; height: 100%; object-fit: cover;"></video>`
           const video = container.querySelector('video')
           if (video) video.srcObject = stream
         }
@@ -191,9 +208,7 @@ export function startCameraBarcodeReader({
       })
   } else {
     const err = new Error('El navegador no admite cámara o el contexto no es seguro.')
-    if (statusBarEl) {
-      statusBarEl.textContent = err.message
-    }
+    if (statusBarEl) statusBarEl.textContent = err.message
     onError(err)
   }
 
@@ -201,32 +216,38 @@ export function startCameraBarcodeReader({
 }
 
 /**
- * 1. Lector de Código de Barras con Cámara (html5-qrcode vía CDN)
+ * 1. Lector de Código de Barras con Cámara + entrada manual / lector USB-Bluetooth
  */
 export function openBarcodeScannerModal() {
   const st = getState()
   const sampleProducts = (st.products || [])
-    .filter((p) => p.is_active && p.available_stock > 0 && p.barcode)
-    .slice(0, 12)
+    .filter((p) => p.is_active && Number(p.available_stock || 0) > 0 && p.barcode)
+    .slice(0, 6)
 
   let html5QrScanner = null
   let isScanning = false
+  let isClosed = false
+  let lastDecoded = ''
+  let lastDecodedAt = 0
 
   async function stopScannerCleanly() {
+    isClosed = true
     if (html5QrScanner && isScanning) {
-      try {
-        await html5QrScanner.stop()
-        await html5QrScanner.clear()
-      } catch {
-        // Ignorar errores al desmontar cámara
-      }
+      const inst = html5QrScanner
+      html5QrScanner = null
       isScanning = false
+      try {
+        await inst.stop()
+      } catch {}
+      try {
+        await inst.clear()
+      } catch {}
     }
   }
 
   openDialog({
-    title: 'Lector de Código de Barras (Cámara)',
-    subtitle: 'Apunta la cámara trasera del celular al código EAN-13 / QR del producto para registrarlo en el ticket.',
+    title: 'Lector de Código de Barras',
+    subtitle: 'Escanea con cámara trasera, lector físico USB/Bluetooth o escribe el EAN / SKU.',
     maxWidth: '520px',
     onClose: () => {
       stopScannerCleanly()
@@ -236,42 +257,48 @@ export function openBarcodeScannerModal() {
         <div class="scanner-viewport-wrap">
           <div id="barcode-camera-reader" class="barcode-reader-box"></div>
           <div id="scanner-status-bar" class="scanner-status-bar">
-            <span>Inicializando cámara trasera (html5-qrcode)...</span>
+            <span>Inicializando cámara trasera...</span>
           </div>
         </div>
 
         <div class="scanner-manual-box">
-          <div class="fieldset-title">Prueba rápida / Entrada directa de código EAN</div>
+          <div class="fieldset-title">Entrada directa de código EAN / SKU</div>
           <form id="form-manual-barcode" class="scanner-manual-row">
             <input
               id="input-manual-barcode"
               type="text"
-              placeholder="Ej. 7701000000015 o SKU ABA-001"
-              value="${escapeHTML(sampleProducts[0]?.barcode || '')}"
+              placeholder="Escanea o escribe EAN-13 / SKU..."
+              autocomplete="off"
               required
             />
             <button type="submit" class="btn btn-primary btn-sm" id="btn-trigger-scan">
               ${icon('barcode', 15)}
-              <span>Registrar Código</span>
+              <span>Agregar</span>
             </button>
           </form>
 
-          <div class="quick-barcode-chips">
-            ${sampleProducts
-              .slice(0, 4)
-              .map(
-                (p) => `
-                <button
-                  type="button"
-                  class="filter-chip"
-                  data-quick-barcode="${escapeHTML(p.barcode)}"
-                >
-                  ${escapeHTML(p.barcode)} · ${escapeHTML(p.name.slice(0, 22))}
-                </button>
-              `
-              )
-              .join('')}
-          </div>
+          ${
+            sampleProducts.length > 0
+              ? `
+            <div class="quick-barcode-chips" aria-label="Códigos frecuentes del catálogo">
+              ${sampleProducts
+                .slice(0, 4)
+                .map(
+                  (p) => `
+                  <button
+                    type="button"
+                    class="filter-chip"
+                    data-quick-barcode="${escapeHTML(p.barcode)}"
+                  >
+                    ${escapeHTML(p.barcode)} · ${escapeHTML(p.name.slice(0, 22))}
+                  </button>
+                `
+                )
+                .join('')}
+            </div>
+          `
+              : ''
+          }
         </div>
 
         <div class="dialog-actions">
@@ -282,18 +309,17 @@ export function openBarcodeScannerModal() {
     onMount(modal) {
       const statusBar = modal.querySelector('#scanner-status-bar')
       const closeBtn = modal.querySelector('#btn-close-scanner')
+      const manualInput = modal.querySelector('#input-manual-barcode')
 
       closeBtn?.addEventListener('click', async () => {
         await stopScannerCleanly()
         closeDialog()
       })
 
-      // Botones rápidos de prueba / simulación de escaneo
       modal.querySelectorAll('[data-quick-barcode]').forEach((chip) => {
         chip.addEventListener('click', async () => {
           const code = chip.getAttribute('data-quick-barcode')
-          const input = modal.querySelector('#input-manual-barcode')
-          if (input) input.value = code
+          if (manualInput) manualInput.value = code
           const found = handleScannedCode(code)
           if (found) {
             await stopScannerCleanly()
@@ -304,7 +330,7 @@ export function openBarcodeScannerModal() {
 
       modal.querySelector('#form-manual-barcode')?.addEventListener('submit', async (e) => {
         e.preventDefault()
-        const code = modal.querySelector('#input-manual-barcode')?.value
+        const code = manualInput?.value
         const found = handleScannedCode(code)
         if (found) {
           await stopScannerCleanly()
@@ -312,7 +338,6 @@ export function openBarcodeScannerModal() {
         }
       })
 
-      // Iniciar cámara trasera con Html5Qrcode (cargado vía CDN en /app/index.html)
       if (typeof window.Html5Qrcode === 'function') {
         try {
           html5QrScanner = new window.Html5Qrcode('barcode-camera-reader')
@@ -324,17 +349,28 @@ export function openBarcodeScannerModal() {
                 qrbox: { width: 250, height: 130 },
               },
               async (decodedText) => {
-                const found = handleScannedCode(decodedText)
+                if (isClosed) return
+                const clean = String(decodedText || '').trim()
+                const now = Date.now()
+                if (!clean || (clean === lastDecoded && now - lastDecodedAt < 1200)) return
+                lastDecoded = clean
+                lastDecodedAt = now
+                const found = handleScannedCode(clean)
                 if (found) {
                   await stopScannerCleanly()
                   closeDialog()
                 }
               },
-              () => {
-                // Frame sin código detectado aún
-              }
+              () => {}
             )
-            .then(() => {
+            .then(async () => {
+              if (isClosed) {
+                try {
+                  await html5QrScanner?.stop()
+                  await html5QrScanner?.clear()
+                } catch {}
+                return
+              }
               isScanning = true
               if (statusBar) {
                 statusBar.textContent = 'Cámara activa: enfoca el código de barras del producto.'
@@ -342,43 +378,57 @@ export function openBarcodeScannerModal() {
             })
             .catch((err) => {
               if (statusBar) {
-                statusBar.textContent = `Cámara física no disponible (${err?.message || 'sin permisos'}). Usa el lector manual o rápido abajo.`
+                statusBar.textContent = `Cámara física no disponible (${err?.message || 'sin permisos'}). Usa el campo manual abajo.`
               }
             })
         } catch {
           if (statusBar) {
             statusBar.textContent =
-              'Modo sin cámara física activo. Selecciona o ingresa el código EAN abajo.'
+              'Modo sin cámara activo. Ingresa o escanea el código EAN en el campo inferior.'
           }
         }
-      } else {
-        if (statusBar) {
-          statusBar.textContent =
-            'Librería html5-qrcode lista en modo entrada directa de código.'
-        }
+      } else if (statusBar) {
+        statusBar.textContent = 'Modo entrada directa / lector USB-Bluetooth listo.'
       }
     },
   })
 }
 
+function defaultChannelForMethod(paymentMethod, existingChannel) {
+  if (existingChannel) return existingChannel
+  const m = String(paymentMethod || '').toLowerCase()
+  if (m === 'bancolombia') return 'Bancolombia'
+  if (m === 'daviplata') return 'Daviplata'
+  if (m === 'transferencia') return 'Transferencia'
+  return 'Nequi'
+}
+
 /**
- * 2. Verificador de Pagos (Nequi / Bancolombia):
- * Abre la cámara trasera del dispositivo, permite tomar una foto capturando el frame de video
- * en un <canvas>, estampa fecha y hora exacta (timestamp) y la guarda en el registro de la venta.
+ * 2. Registro de Comprobante de Transferencia (Nequi / Bancolombia / Daviplata / Transferencia)
+ * Transparente y honesto: nunca afirma confirmación bancaria automática en línea.
  */
 export function openTransferVerifierModal(totalAmount) {
   const st = getState()
   const existing = st.transferVerification
-  const storeProfile = getStoredProfileSync()
+  const storeProfile = st.storeProfile || getStoredProfileSync()
+  const ui = getUISettingsSync()
+  const initialChannel = defaultChannelForMethod(
+    st.paymentMethod === 'mixto' ? st.mixedTransferChannel : st.paymentMethod,
+    existing?.channel
+  )
+
   let mediaStream = null
-  let capturedDataUrl = existing?.photo_data_url || null
+  let isClosed = false
+  let capturedDataUrl = sanitizeImageSrc(existing?.photo_data_url, '') || null
   let capturedTimestampISO = existing?.timestamp || null
   let capturedTimestampDisplay = existing?.timestamp_display || null
+  let capturedVerificationMode = existing?.verification_mode || 'REVISION_MANUAL'
   let autoCaptureLoopId = null
   let isAnalyzingFrame = false
   let hasCapturedFrame = Boolean(capturedDataUrl)
 
   function stopCameraStream() {
+    isClosed = true
     if (autoCaptureLoopId) {
       clearInterval(autoCaptureLoopId)
       autoCaptureLoopId = null
@@ -395,28 +445,54 @@ export function openTransferVerifierModal(totalAmount) {
     }
   }
 
+  const configuredAccounts = [
+    ui.nequiAccount ? `Nequi: ${escapeHTML(ui.nequiAccount)}` : null,
+    ui.daviplataAccount ? `Daviplata: ${escapeHTML(ui.daviplataAccount)}` : null,
+    ui.bancolombiaAccount ? `Bancolombia: ${escapeHTML(ui.bancolombiaAccount)}` : null,
+  ].filter(Boolean)
+
   openDialog({
-    title: 'Verificar Transferencia (Nequi / Bancolombia)',
-    subtitle: `Captura automática al detectar QR o comprobante en vivo por ${formatCOP(totalAmount)}. Sin pulsar obturador.`,
-    maxWidth: '560px',
+    title: 'Registrar Comprobante de Transferencia',
+    subtitle: `Monto a registrar: ${formatCOP(totalAmount)}. Kairo adjunta tu evidencia o referencia para conciliación (sin conexión bancaria automática).`,
+    maxWidth: '580px',
     onClose: () => {
       stopCameraStream()
     },
     bodyHTML: `
       <div class="hardware-modal-stack">
+        ${
+          configuredAccounts.length > 0
+            ? `
+          <div class="callout-card compact-callout">
+            <strong>Cuentas del negocio:</strong> ${configuredAccounts.join(' · ')}
+          </div>
+        `
+            : ''
+        }
+
         <div class="form-row-2">
           <div class="form-field">
             <label for="tv-channel">Entidad / Billetera *</label>
             <select id="tv-channel">
-              <option value="Nequi" ${existing?.channel === 'Nequi' ? 'selected' : ''}>Nequi</option>
-              <option value="Bancolombia" ${existing?.channel === 'Bancolombia' ? 'selected' : ''}>Bancolombia (A la Mano / QR)</option>
-              <option value="Daviplata" ${existing?.channel === 'Daviplata' ? 'selected' : ''}>Daviplata</option>
+              <option value="Nequi" ${initialChannel === 'Nequi' ? 'selected' : ''}>Nequi</option>
+              <option value="Bancolombia" ${initialChannel === 'Bancolombia' ? 'selected' : ''}>Bancolombia (A la Mano / QR)</option>
+              <option value="Daviplata" ${initialChannel === 'Daviplata' ? 'selected' : ''}>Daviplata</option>
+              <option value="Transferencia" ${initialChannel === 'Transferencia' ? 'selected' : ''}>Transferencia bancaria</option>
             </select>
           </div>
           <div class="form-field">
-            <label for="tv-reference">Referencia / Código detectado</label>
-            <input id="tv-reference" type="text" placeholder="Ej. QR-98402 o M89402" value="${escapeHTML(existing?.reference || '')}" />
+            <label for="tv-reference">Referencia / Comprobante</label>
+            <input id="tv-reference" type="text" placeholder="Ej. M89402 o últimos 6 dígitos" value="${escapeHTML(existing?.reference || '')}" />
           </div>
+        </div>
+
+        <div class="form-field">
+          <label for="tv-state-select">Estado real del pago</label>
+          <select id="tv-state-select">
+            <option value="REVISION_MANUAL" ${capturedVerificationMode === 'REVISION_MANUAL' ? 'selected' : ''}>Registrado manualmente (sin confirmación bancaria)</option>
+            <option value="EVIDENCIA_FOTO_QR" ${capturedVerificationMode === 'EVIDENCIA_FOTO_QR' ? 'selected' : ''}>Comprobante fotográfico adjunto (pendiente conciliación)</option>
+            <option value="PAGO_PENDIENTE" ${capturedVerificationMode === 'PAGO_PENDIENTE' ? 'selected' : ''}>Pago pendiente por confirmar</option>
+          </select>
         </div>
 
         <div class="camera-capture-stage" style="position: relative;">
@@ -439,38 +515,36 @@ export function openTransferVerifierModal(totalAmount) {
 
           <div id="tv-camera-badge" class="camera-live-badge">
             ${icon('camera', 14)}
-            <span id="tv-camera-status-text">${capturedDataUrl ? 'Fotograma conservado' : 'Analizando video en vivo para auto-captura...'}</span>
+            <span id="tv-camera-status-text">${capturedDataUrl ? getPaymentStateLabel(capturedVerificationMode) : 'Cámara lista (opcional) · Toma foto del comprobante o registra referencia manual'}</span>
           </div>
-
-          <div id="tv-auto-scanner-line" class="qr-scanner-line" ${capturedDataUrl ? 'hidden' : ''}></div>
         </div>
 
         <div id="tv-timestamp-readout" class="timestamp-readout" ${capturedTimestampDisplay ? '' : 'hidden'}>
-          <strong>Fecha y hora exacta de captura:</strong>
+          <strong>Registro de marca de tiempo:</strong>
           <span id="tv-timestamp-val" class="mono">${escapeHTML(capturedTimestampDisplay || '')}</span>
         </div>
 
         <div class="camera-controls-bar">
           <button type="button" class="btn btn-outline btn-sm" id="btn-retake-transfer" ${capturedDataUrl ? '' : 'hidden'}>
             ${icon('refresh', 14)}
-            <span>Repetir Captura</span>
+            <span>Repetir Foto</span>
           </button>
-          <button type="button" class="btn btn-ghost btn-sm" id="btn-manual-transfer-snap" ${capturedDataUrl ? 'hidden' : ''} title="Capturar fotograma manual si la pantalla no tiene código QR">
+          <button type="button" class="btn btn-outline btn-sm" id="btn-manual-transfer-snap" ${capturedDataUrl ? 'hidden' : ''}>
             ${icon('camera', 14)}
-            <span>Captura manual</span>
+            <span>Capturar Fotograma / Constancia</span>
           </button>
+          <label class="btn btn-ghost btn-sm" style="cursor:pointer;">
+            ${icon('upload', 14)}
+            <span>Subir Captura</span>
+            <input id="tv-file-upload" type="file" accept="image/png,image/jpeg,image/webp" hidden />
+          </label>
         </div>
 
         <div class="dialog-actions">
           <button type="button" class="btn btn-ghost" id="btn-cancel-transfer">Cancelar</button>
-          <button
-            type="button"
-            class="btn btn-primary"
-            id="btn-save-transfer-verification"
-            ${capturedDataUrl ? '' : 'disabled'}
-          >
+          <button type="button" class="btn btn-primary" id="btn-save-transfer-verification">
             ${icon('check', 16)}
-            <span>Guardar Verificación en la Venta</span>
+            <span>Guardar en la Venta</span>
           </button>
         </div>
       </div>
@@ -479,24 +553,25 @@ export function openTransferVerifierModal(totalAmount) {
       const video = modal.querySelector('#transfer-video-stream')
       const canvas = modal.querySelector('#transfer-capture-canvas')
       const statusText = modal.querySelector('#tv-camera-status-text')
+      const stateSelect = modal.querySelector('#tv-state-select')
       const btnManual = modal.querySelector('#btn-manual-transfer-snap')
       const btnRetake = modal.querySelector('#btn-retake-transfer')
       const btnSave = modal.querySelector('#btn-save-transfer-verification')
       const btnCancel = modal.querySelector('#btn-cancel-transfer')
+      const fileInput = modal.querySelector('#tv-file-upload')
       const tsBox = modal.querySelector('#tv-timestamp-readout')
       const tsVal = modal.querySelector('#tv-timestamp-val')
-      const scanLine = modal.querySelector('#tv-auto-scanner-line')
 
       let barcodeDetectorInstance = null
       if ('BarcodeDetector' in window) {
         try {
-          barcodeDetectorInstance = new window.BarcodeDetector({ formats: ['qr_code', 'code_128', 'ean_13'] })
+          barcodeDetectorInstance = new window.BarcodeDetector({
+            formats: ['qr_code', 'code_128', 'ean_13'],
+          })
         } catch {
           barcodeDetectorInstance = null
         }
       }
-
-      let capturedVerificationMode = st.transferVerification?.verification_mode || 'EVIDENCIA_FOTO_QR'
 
       function executeCaptureSnapshot(detectedCode = null, isManualFallback = false) {
         if (!canvas || hasCapturedFrame) return
@@ -510,13 +585,13 @@ export function openTransferVerifierModal(totalAmount) {
         const ctx = canvas.getContext('2d')
         const width = canvas.width
         const height = canvas.height
-        const channel = modal.querySelector('#tv-channel')?.value || 'Nequi'
+        const channel = modal.querySelector('#tv-channel')?.value || initialChannel
         const refInput = modal.querySelector('#tv-reference')
 
         if (detectedCode && detectedCode !== 'MANUAL-CAPTURE' && refInput && !refInput.value) {
           refInput.value = detectedCode
         }
-        const ref = refInput?.value.trim() || detectedCode || 'PENDIENTE-REF'
+        const ref = refInput?.value.trim() || 'SIN-REF'
 
         const now = new Date()
         capturedTimestampISO = now.toISOString()
@@ -525,65 +600,50 @@ export function openTransferVerifierModal(totalAmount) {
           timeStyle: 'medium',
         })
 
-        // 1. Distinguir entre fotograma real capturado de cámara vs Revisión Manual sin cámara
         if (video && mediaStream && video.readyState >= 2 && !isManualFallback) {
           capturedVerificationMode = 'EVIDENCIA_FOTO_QR'
           ctx.drawImage(video, 0, 0, width, height)
         } else {
-          capturedVerificationMode = 'REVISION_MANUAL'
-          ctx.fillStyle = '#11161f'
+          capturedVerificationMode =
+            stateSelect?.value === 'PAGO_PENDIENTE' ? 'PAGO_PENDIENTE' : 'REVISION_MANUAL'
+          ctx.fillStyle = '#0f172a'
           ctx.fillRect(0, 0, width, height)
-
-          ctx.strokeStyle = '#d97706'
+          ctx.strokeStyle = '#f59e0b'
           ctx.lineWidth = 2
           ctx.strokeRect(24, 24, width - 48, height - 110)
 
           ctx.fillStyle = '#fbbf24'
-          ctx.font = 'bold 17px sans-serif'
-          ctx.fillText(`REGISTRO MANUAL DE TRANSFERENCIA (${channel.toUpperCase()})`, 42, 68)
+          ctx.font = 'bold 16px sans-serif'
+          ctx.fillText(`CONSTANCIA MANUAL (${channel.toUpperCase()})`, 42, 68)
 
-          ctx.fillStyle = '#f3f4f6'
-          ctx.font = 'bold 32px monospace'
-          ctx.fillText(formatCOP(totalAmount), 42, 122)
+          ctx.fillStyle = '#f8fafc'
+          ctx.font = 'bold 30px monospace'
+          ctx.fillText(formatCOP(totalAmount), 42, 120)
 
-          ctx.fillStyle = '#9ca3af'
+          ctx.fillStyle = '#cbd5e1'
           ctx.font = '14px sans-serif'
-          ctx.fillText(
-            `Establecimiento: ${storeProfile?.store_name || 'Tienda Kairo POS'} (NIT: ${storeProfile?.nit || '900.000.000-1'})`,
-            42,
-            165
-          )
-          ctx.fillText(`Referencia declarada: ${ref}`, 42, 195)
+          ctx.fillText(`Negocio: ${storeProfile?.store_name || 'Kairo POS'}`, 42, 162)
+          ctx.fillText(`Referencia declarada: ${ref}`, 42, 192)
           ctx.fillStyle = '#fbbf24'
-          ctx.fillText(`Estado: PENDIENTE DE CONCILIACIÓN / REVISIÓN MANUAL DEL DUEÑO`, 42, 225)
-          ctx.fillStyle = '#94a3b8'
-          ctx.font = '12px sans-serif'
-          ctx.fillText(`(Sin confirmación en línea del proveedor bancario ni fotograma de cámara)`, 42, 250)
+          ctx.fillText(`Estado: ${getPaymentStateLabel(capturedVerificationMode)}`, 42, 224)
         }
 
-        // 2. Estampar franja inferior con sello de auditoría y modo explícito
         ctx.fillStyle = 'rgba(9, 12, 16, 0.94)'
-        ctx.fillRect(0, height - 74, width, 74)
-
-        ctx.fillStyle = capturedVerificationMode === 'EVIDENCIA_FOTO_QR' ? '#10b981' : '#fbbf24'
-        ctx.font = 'bold 12.5px monospace'
+        ctx.fillRect(0, height - 68, width, 68)
+        ctx.fillStyle = capturedVerificationMode === 'EVIDENCIA_FOTO_QR' ? '#38bdf8' : '#fbbf24'
+        ctx.font = 'bold 12px monospace'
         ctx.fillText(
-          `MODO: ${capturedVerificationMode} · ${channel.toUpperCase()} · ${formatCOP(totalAmount)} · REF: ${ref}`,
-          18,
-          height - 44
+          `${channel.toUpperCase()} · ${formatCOP(totalAmount)} · REF: ${ref} · PENDIENTE CONCILIACIÓN`,
+          16,
+          height - 40
         )
-
         ctx.fillStyle = '#ffffff'
-        ctx.font = '11.5px monospace'
-        ctx.fillText(
-          `TIMESTAMP: ${capturedTimestampDisplay} (${capturedTimestampISO})`,
-          18,
-          height - 20
-        )
+        ctx.font = '11px monospace'
+        ctx.fillText(`CAPTURA: ${capturedTimestampDisplay}`, 16, height - 18)
 
-        capturedDataUrl = canvas.toDataURL('image/jpeg', 0.88)
+        capturedDataUrl = canvas.toDataURL('image/jpeg', 0.85)
+        if (stateSelect) stateSelect.value = capturedVerificationMode
 
-        // Detener inmediatamente los tracks de hardware de la cámara
         if (mediaStream) {
           try {
             mediaStream.getTracks().forEach((t) => t.stop())
@@ -595,23 +655,17 @@ export function openTransferVerifierModal(totalAmount) {
 
         if (video) video.hidden = true
         canvas.hidden = false
-        if (scanLine) scanLine.hidden = true
         if (btnManual) btnManual.hidden = true
         if (btnRetake) btnRetake.hidden = false
-        if (btnSave) btnSave.disabled = false
         if (tsBox && tsVal) {
-          tsVal.textContent = `${capturedTimestampDisplay} (${capturedVerificationMode})`
+          tsVal.textContent = `${capturedTimestampDisplay} · ${getPaymentStateLabel(capturedVerificationMode)}`
           tsBox.hidden = false
         }
         if (statusText) {
-          statusText.textContent =
-            capturedVerificationMode === 'EVIDENCIA_FOTO_QR'
-              ? 'Evidencia fotográfica capturada de cámara.'
-              : 'Registrado para revisión manual (pendiente de conciliación bancaria).'
+          statusText.textContent = getPaymentStateLabel(capturedVerificationMode)
         }
       }
 
-      // Si ya existía captura previa
       if (capturedDataUrl && canvas) {
         const img = new Image()
         img.onload = () => {
@@ -621,17 +675,63 @@ export function openTransferVerifierModal(totalAmount) {
         img.src = capturedDataUrl
       }
 
+      fileInput?.addEventListener('change', (e) => {
+        const file = e.target.files?.[0]
+        if (!file) return
+        if (file.size > 1.5 * 1024 * 1024) {
+          showToast('error', 'La imagen del comprobante no debe superar 1.5 MB.')
+          return
+        }
+        const reader = new FileReader()
+        reader.onload = () => {
+          const img = new Image()
+          img.onload = () => {
+            if (!canvas) return
+            const ctx = canvas.getContext('2d')
+            ctx.fillStyle = '#0f172a'
+            ctx.fillRect(0, 0, canvas.width, canvas.height)
+            const ratio = Math.min(canvas.width / img.width, canvas.height / img.height)
+            const dw = img.width * ratio
+            const dh = img.height * ratio
+            ctx.drawImage(img, (canvas.width - dw) / 2, (canvas.height - dh) / 2, dw, dh)
+            const now = new Date()
+            capturedTimestampISO = now.toISOString()
+            capturedTimestampDisplay = now.toLocaleString('es-CO', {
+              dateStyle: 'medium',
+              timeStyle: 'medium',
+            })
+            capturedVerificationMode = 'EVIDENCIA_FOTO_QR'
+            capturedDataUrl = canvas.toDataURL('image/jpeg', 0.85)
+            hasCapturedFrame = true
+            if (stateSelect) stateSelect.value = 'EVIDENCIA_FOTO_QR'
+            if (video) video.hidden = true
+            canvas.hidden = false
+            if (btnManual) btnManual.hidden = true
+            if (btnRetake) btnRetake.hidden = false
+            if (tsBox && tsVal) {
+              tsVal.textContent = `${capturedTimestampDisplay} · ${getPaymentStateLabel('EVIDENCIA_FOTO_QR')}`
+              tsBox.hidden = false
+            }
+            if (statusText) statusText.textContent = getPaymentStateLabel('EVIDENCIA_FOTO_QR')
+            stopCameraStream()
+          }
+          img.src = String(reader.result || '')
+        }
+        reader.readAsDataURL(file)
+      })
+
       async function startVideoAnalysis() {
         hasCapturedFrame = false
         if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
           if (statusText) {
-            statusText.textContent = 'Cámara no disponible · Usa registro de referencia para revisión manual.'
+            statusText.textContent =
+              'Cámara no disponible · Puedes subir captura o guardar referencia manual.'
           }
           return
         }
 
         try {
-          mediaStream = await navigator.mediaDevices.getUserMedia({
+          const stream = await navigator.mediaDevices.getUserMedia({
             video: {
               facingMode: { ideal: 'environment' },
               width: { ideal: 640 },
@@ -640,37 +740,42 @@ export function openTransferVerifierModal(totalAmount) {
             audio: false,
           })
 
+          if (isClosed) {
+            stream.getTracks().forEach((t) => t.stop())
+            return
+          }
+          mediaStream = stream
+
           if (video) {
             video.srcObject = mediaStream
             await video.play().catch(() => {})
           }
 
           if (statusText) {
-            statusText.textContent = 'Cámara trasera activa · Muestra el QR o comprobante frente al lente'
+            statusText.textContent = 'Cámara activa · Captura el comprobante del cliente si lo deseas.'
           }
 
-          // Bucle de análisis de video en vivo (120ms) sin obturador
-          autoCaptureLoopId = setInterval(async () => {
-            if (hasCapturedFrame || isAnalyzingFrame || !video || video.readyState < 2) return
-            isAnalyzingFrame = true
-            try {
-              if (barcodeDetectorInstance) {
+          if (barcodeDetectorInstance) {
+            autoCaptureLoopId = setInterval(async () => {
+              if (hasCapturedFrame || isAnalyzingFrame || !video || video.readyState < 2) return
+              isAnalyzingFrame = true
+              try {
                 const barcodes = await barcodeDetectorInstance.detect(video).catch(() => [])
                 if (barcodes && barcodes.length > 0 && !hasCapturedFrame) {
                   const detected = barcodes[0].rawValue || 'QR-TRANSFER-DETECTED'
                   executeCaptureSnapshot(detected, false)
                 }
+              } catch {
+                // ignore
+              } finally {
+                isAnalyzingFrame = false
               }
-            } catch {
-              // Ignore frame detection hiccups
-            } finally {
-              isAnalyzingFrame = false
-            }
-          }, 120)
-
-        } catch (err) {
+            }, 150)
+          }
+        } catch {
           if (statusText) {
-            statusText.textContent = 'Permiso de cámara no concedido · Usa registro manual para conciliación.'
+            statusText.textContent =
+              'Sin acceso a cámara · Puedes subir imagen o registrar la referencia manualmente.'
           }
         }
       }
@@ -687,12 +792,11 @@ export function openTransferVerifierModal(totalAmount) {
       btnRetake?.addEventListener('click', () => {
         capturedDataUrl = null
         hasCapturedFrame = false
+        isClosed = false
         if (canvas) canvas.hidden = true
         if (video) video.hidden = false
-        if (scanLine) scanLine.hidden = false
         if (btnManual) btnManual.hidden = false
         if (btnRetake) btnRetake.hidden = true
-        if (btnSave) btnSave.disabled = true
         if (tsBox) tsBox.hidden = true
         startVideoAnalysis()
       })
@@ -703,37 +807,52 @@ export function openTransferVerifierModal(totalAmount) {
       })
 
       btnSave?.addEventListener('click', () => {
-        if (!capturedDataUrl) return
-        const channel = modal.querySelector('#tv-channel')?.value || 'Nequi'
+        const channel = modal.querySelector('#tv-channel')?.value || initialChannel
         const reference = modal.querySelector('#tv-reference')?.value.trim() || ''
-        const methodCode =
-          channel.toLowerCase() === 'bancolombia'
-            ? 'bancolombia'
-            : channel.toLowerCase() === 'daviplata'
-              ? 'daviplata'
-              : 'nequi'
+        const selectedMode = stateSelect?.value || capturedVerificationMode || 'REVISION_MANUAL'
+        const effectiveMode =
+          selectedMode === 'EVIDENCIA_FOTO_QR' && !capturedDataUrl
+            ? 'REVISION_MANUAL'
+            : selectedMode
 
-        setState({
-          paymentMethod: methodCode,
+        const now = new Date()
+        const tsIso = capturedTimestampISO || now.toISOString()
+        const tsDisp =
+          capturedTimestampDisplay ||
+          now.toLocaleString('es-CO', { dateStyle: 'medium', timeStyle: 'medium' })
+
+        const curState = getState()
+        const chLower = channel.toLowerCase()
+        const methodCode =
+          chLower === 'bancolombia'
+            ? 'bancolombia'
+            : chLower === 'daviplata'
+              ? 'daviplata'
+              : chLower === 'transferencia'
+                ? 'transferencia'
+                : 'nequi'
+
+        const patch = {
           transferVerification: {
             channel,
             reference,
-            verification_mode: capturedVerificationMode,
-            photo_data_url: capturedDataUrl,
-            timestamp: capturedTimestampISO,
-            timestamp_display: capturedTimestampDisplay,
+            verification_mode: effectiveMode,
+            photo_data_url: capturedDataUrl || null,
+            timestamp: tsIso,
+            timestamp_display: tsDisp,
           },
-        })
+        }
+        if (curState.paymentMethod === 'mixto') {
+          patch.mixedTransferChannel = methodCode
+        } else {
+          patch.paymentMethod = methodCode
+        }
 
+        setState(patch)
         stopCameraStream()
         closeDialog()
-        const modeLabel =
-          capturedVerificationMode === 'EVIDENCIA_FOTO_QR'
-            ? 'Evidencia fotográfica capturada'
-            : 'Registrado para revisión manual'
-        showToast('ok', `${channel}: ${modeLabel} y adjuntado a la venta.`)
+        showToast('ok', `${channel}: ${getPaymentStateLabel(effectiveMode)}.`, 5000)
       })
     },
   })
 }
-

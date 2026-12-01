@@ -1,13 +1,17 @@
 """
 Módulo de Seguridad, Hashing de Contraseñas (PBKDF2-HMAC-SHA256),
-Gestión de Sesiones Persistentes y Control de Acceso Basado en Roles (RBAC).
+Gestión de Sesiones Persistentes, Tickets HMAC y Control de Acceso Basado en Roles (RBAC).
 """
 
+import base64
 import hashlib
 import hmac
+import json
+import os
 import secrets
+import time
 from datetime import datetime, timedelta, timezone
-from typing import Optional
+from typing import Any, Dict, Optional
 
 from backend.database import new_id, now_iso
 
@@ -17,6 +21,21 @@ SESSION_DURATION_HOURS = 24 * 7  # 7 días
 ROLE_DUENO = "dueno"
 ROLE_TENDERO = "tendero"
 VALID_ROLES = {ROLE_DUENO, ROLE_TENDERO}
+
+# Hash sintético constante para igualar tiempos de respuesta cuando un usuario no existe
+_DUMMY_PASSWORD_HASH = (
+    f"pbkdf2_sha256${PBKDF2_ITERATIONS}$"
+    "00112233445566778899aabbccddeeff$"
+    + ("0" * 64)
+)
+
+# Clave HMAC efímera de proceso (o persistente vía KAIRO_APP_SECRET) para tickets firmados de corta duración
+_EPHEMERAL_SECRET = secrets.token_hex(32)
+
+
+def _get_signing_secret() -> bytes:
+    configured = os.environ.get("KAIRO_APP_SECRET", "").strip()
+    return (configured or _EPHEMERAL_SECRET).encode("utf-8")
 
 
 class AuthError(Exception):
@@ -56,11 +75,53 @@ def verify_password(plain_password: str, stored_hash: str) -> bool:
         return False
 
 
+def constant_time_dummy_verify(plain_password: str) -> None:
+    """Ejecuta PBKDF2 de forma constante para prevenir enumeración de usuarios por tiempo."""
+    verify_password(plain_password or "dummy-check", _DUMMY_PASSWORD_HASH)
+
+
+def sign_ephemeral_ticket(payload: Dict[str, Any], ttl_seconds: int = 600) -> str:
+    """Genera un ticket HMAC-SHA256 de corta duración (ej. registro guiado tras validar Google)."""
+    body = {**payload, "exp": int(time.time()) + ttl_seconds}
+    encoded = base64.urlsafe_b64encode(
+        json.dumps(body, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+    ).decode("ascii").rstrip("=")
+    sig = hmac.new(_get_signing_secret(), encoded.encode("ascii"), hashlib.sha256).hexdigest()
+    return f"{encoded}.{sig}"
+
+
+def verify_ephemeral_ticket(ticket: str) -> Dict[str, Any]:
+    try:
+        encoded, sig = str(ticket or "").split(".", 1)
+        expected = hmac.new(_get_signing_secret(), encoded.encode("ascii"), hashlib.sha256).hexdigest()
+        if not hmac.compare_digest(sig, expected):
+            raise AuthError("Ticket de registro inválido o alterado.", 401)
+        padding = "=" * ((4 - len(encoded) % 4) % 4)
+        data = json.loads(base64.urlsafe_b64decode(encoded + padding).decode("utf-8"))
+        if int(data.get("exp", 0)) < int(time.time()):
+            raise AuthError("El ticket de registro expiró. Vuelve a iniciar el proceso con Google.", 401)
+        return data
+    except AuthError:
+        raise
+    except Exception:
+        raise AuthError("Ticket de registro inválido.", 401)
+
+
 def hash_session_token(raw_token: str) -> str:
     return hashlib.sha256(raw_token.encode("utf-8")).hexdigest()
 
 
+def cleanup_expired_sessions(conn) -> None:
+    """Elimina sesiones expiradas o revocadas hace más de 30 días para evitar crecimiento infinito."""
+    cutoff = (datetime.now(timezone.utc) - timedelta(days=30)).replace(microsecond=0).isoformat()
+    conn.execute(
+        "DELETE FROM sessions WHERE expires_at < ? OR (revoked_at IS NOT NULL AND revoked_at < ?)",
+        (cutoff, cutoff),
+    )
+
+
 def create_session(conn, user_id: str, ip_address: str = "", user_agent: str = "") -> str:
+    cleanup_expired_sessions(conn)
     raw_token = secrets.token_urlsafe(36)
     token_hash = hash_session_token(raw_token)
     now = datetime.now(timezone.utc).replace(microsecond=0)
@@ -126,7 +187,9 @@ def get_authenticated_user(conn, raw_token: Optional[str]) -> dict:
             st.owner_name AS store_owner_name,
             st.owner_document AS store_owner_doc,
             st.address AS store_address,
-            st.neighborhood AS store_neighborhood
+            st.neighborhood AS store_neighborhood,
+            st.phone AS store_phone,
+            st.city AS store_city
         FROM sessions s
         JOIN users u ON u.id = s.user_id
         JOIN roles r ON r.code = u.role_code
@@ -159,6 +222,8 @@ def get_authenticated_user(conn, raw_token: Optional[str]) -> dict:
             "owner_document": row["store_owner_doc"] or "",
             "address": row["store_address"] or "",
             "neighborhood": row["store_neighborhood"] or "",
+            "phone": row["store_phone"] or "",
+            "city": row["store_city"] or "",
         }
 
     return {

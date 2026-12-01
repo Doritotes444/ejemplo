@@ -1,14 +1,19 @@
 import { icon } from './icons.js'
 
 /**
- * Gestor de Diálogos Modales Sobrios y Accesibles.
+ * Gestor de Diálogos Modales Sobrios, Accesibles (WCAG 2.2 AA) y con marco Liquid Glass.
  */
 
 let currentModal = null
 let currentOnClose = null
 let previouslyFocusedEl = null
+let escapeHandler = null
 
 export function closeDialog() {
+  if (escapeHandler) {
+    window.removeEventListener('keydown', escapeHandler)
+    escapeHandler = null
+  }
   if (currentOnClose) {
     try {
       currentOnClose()
@@ -57,7 +62,7 @@ export function openDialog({
     : '540px'
 
   backdrop.innerHTML = `
-    <div class="dialog-panel" style="max-width: ${safeMaxWidth}">
+    <div class="dialog-panel liquid-glass-modal" style="max-width: ${safeMaxWidth}">
       <header class="dialog-header">
         <div>
           <h3 class="dialog-title" id="${titleId}"></h3>
@@ -103,6 +108,14 @@ export function openDialog({
     }
   })
 
+  escapeHandler = (e) => {
+    if (e.key === 'Escape' && currentModal === backdrop) {
+      e.preventDefault()
+      closeDialog()
+    }
+  }
+  window.addEventListener('keydown', escapeHandler)
+
   document.body.appendChild(backdrop)
   currentModal = backdrop
 
@@ -110,10 +123,18 @@ export function openDialog({
     onMount(backdrop, closeDialog)
   }
 
-  const autofocusEl = backdrop.querySelector('[autofocus]')
-  if (autofocusEl && typeof autofocusEl.focus === 'function') {
-    setTimeout(() => autofocusEl.focus(), 10)
-  }
+  // Garantizar foco inicial dentro del diálogo (WCAG 2.2 AA)
+  setTimeout(() => {
+    if (currentModal !== backdrop) return
+    const target =
+      backdrop.querySelector('[autofocus]') ||
+      backdrop.querySelector(
+        '.dialog-body input:not([disabled]):not([type="hidden"]), .dialog-body select:not([disabled]), .dialog-body textarea:not([disabled]), .dialog-body button:not([disabled]), [data-dialog-close]'
+      )
+    if (target && typeof target.focus === 'function') {
+      target.focus()
+    }
+  }, 15)
 
   return backdrop
 }

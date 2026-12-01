@@ -12,10 +12,12 @@ export function roundMoney(value) {
 
 export function formatCOP(value) {
   const num = roundMoney(value)
-  return `$${num.toLocaleString('es-CO', {
+  const negative = num < 0
+  const formatted = Math.abs(num).toLocaleString('es-CO', {
     minimumFractionDigits: 0,
     maximumFractionDigits: 0,
-  })}`
+  })
+  return `${negative ? '-' : ''}$${formatted}`
 }
 
 export function formatNumber(value, maxDecimals = 0) {

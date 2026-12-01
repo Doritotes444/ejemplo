@@ -2,7 +2,13 @@ import { isOwner } from '../core/permissions.js'
 import { getTheme, toggleTheme } from '../core/theme.js'
 import { navigateTo } from '../core/router.js'
 import { logoutSession } from '../core/session.js'
-import { getState, setState, calculateCartTotals, dismissToast } from '../state.js'
+import {
+  getState,
+  setState,
+  calculateCartTotals,
+  dismissToast,
+  dismissCriticalAlert,
+} from '../state.js'
 import {
   computeOwnerQuickMetrics,
   getStoredProfileSync,
@@ -12,8 +18,10 @@ import {
   markNotificationReadSync,
   markAllNotificationsReadSync,
   getUnreadNotificationsCountSync,
+  saveTourStateSync,
 } from '../core/localStore.js'
 import { formatCOP } from '../utils/money.js'
+import { escapeHTML } from '../utils/sanitize.js'
 import { BRAND_LOGO_SVG, BRAND_MARK_SVG, icon } from './icons.js'
 import { closeDialog } from './dialog.js'
 import { renderAuthScreen } from './login.js'
@@ -54,14 +62,6 @@ const TENDERO_NAV_ITEMS = [
   { id: 'pos', label: 'Terminal POS', mobileLabel: 'Caja POS', iconName: 'pos' },
   { id: 'reviews', label: 'Muro de Reseñas', mobileLabel: 'Reseñas', iconName: 'star' },
 ]
-
-function escapeHTML(str) {
-  return String(str ?? '')
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-}
 
 function renderOwnerQuickMetricsStrip(st) {
   if (!isOwner(st.user)) return ''
@@ -121,7 +121,7 @@ function formatNotifTime(isoStr) {
       hour12: true,
     })
   } catch {
-    return isoStr
+    return String(isoStr)
   }
 }
 
@@ -133,13 +133,14 @@ export function renderAppShell(root, { onAuthenticated, onLogout, refreshAll }) 
     root.innerHTML = `
       <div class="boot-screen">
         <div class="boot-brand">${BRAND_LOGO_SVG}</div>
-        <span class="boot-status">Inicializando TiendApp...</span>
+        <span class="boot-status">Inicializando Kairo POS...</span>
       </div>
     `
     return
   }
 
   if (!st.user) {
+    stopInline50vhScanner()
     renderAuthScreen(root, onAuthenticated)
     return
   }
@@ -147,11 +148,15 @@ export function renderAppShell(root, { onAuthenticated, onLogout, refreshAll }) 
   const owner = isOwner(st.user)
   const theme = getTheme()
   const activeRoute = st.route || 'pos'
-  const store = st.storeProfile || getStoredProfileSync()
+  if (activeRoute !== 'pos') {
+    stopInline50vhScanner()
+  }
+
+  const store = st.storeProfile || st.user?.store || getStoredProfileSync()
   const ui = getUISettingsSync()
   const unreadNotifsCount = getUnreadNotificationsCountSync(st.user.role)
   const notificationsList = st.notificationsOpen ? getStoredNotificationsSync(st.user.role) : []
-  const { total, itemsCount } = calculateCartTotals(st.cart)
+  const { total, itemsCount } = calculateCartTotals(st.cart, st.saleDiscount, st.saleTaxRate)
 
   let viewContentHTML = ''
   if (activeRoute === 'pos') {
@@ -178,15 +183,16 @@ export function renderAppShell(root, { onAuthenticated, onLogout, refreshAll }) 
   const activeNavMeta = navItems.find((item) => item.id === activeRoute) || navItems[0]
 
   root.innerHTML = `
+    <a href="#main-content" class="skip-link">Saltar al contenido principal</a>
     <div class="app-frame ${owner ? 'layout-owner-pc' : 'layout-tendero-mobile'}">
       <!-- Menú Lateral (Sidebar) para Versión PC -->
       <aside class="app-sidebar" aria-label="Menú lateral de navegación">
         <div class="sidebar-top">
-          <a href="#/pos" class="sidebar-brand" aria-label="TiendApp Inicio">
+          <a href="#/pos" class="sidebar-brand" aria-label="Kairo Inicio">
             ${BRAND_LOGO_SVG}
           </a>
           <div class="sidebar-store-chip">
-            <strong>${escapeHTML(store?.store_name || 'Mi Tienda')}</strong>
+            <strong>${escapeHTML(store?.store_name || 'Mi Negocio')}</strong>
             <span>NIT ${escapeHTML(store?.nit || '—')}</span>
           </div>
         </div>
@@ -224,7 +230,7 @@ export function renderAppShell(root, { onAuthenticated, onLogout, refreshAll }) 
               class="btn-icon"
               id="btn-sidebar-theme"
               title="${theme === 'dark' ? 'Cambiar a modo claro' : 'Cambiar a modo oscuro'}"
-              aria-label="Cambiar tema"
+              aria-label="${theme === 'dark' ? 'Cambiar a modo claro' : 'Cambiar a modo oscuro'}"
             >
               ${theme === 'dark' ? icon('sun', 16) : icon('moon', 16)}
             </button>
@@ -240,10 +246,10 @@ export function renderAppShell(root, { onAuthenticated, onLogout, refreshAll }) 
         owner && st.mobileMenuOpen
           ? `
         <div class="mobile-drawer-backdrop" id="mobile-drawer-backdrop">
-          <aside class="mobile-owner-drawer" id="mobile-owner-drawer" role="dialog" aria-modal="true" aria-label="Menú administrativo">
+          <aside class="mobile-owner-drawer liquid-glass-drawer" id="mobile-owner-drawer" role="dialog" aria-modal="true" aria-label="Menú administrativo">
             <div class="mobile-drawer-head">
               <div>
-                <strong>${escapeHTML(store?.store_name || 'Mi Tienda')}</strong>
+                <strong>${escapeHTML(store?.store_name || 'Mi Negocio')}</strong>
                 <div class="cell-sub">${escapeHTML(st.user.full_name)} · ${escapeHTML(st.user.role_name)}</div>
               </div>
               <button type="button" class="btn-icon" id="btn-close-mobile-drawer" aria-label="Cerrar menú">
@@ -258,6 +264,7 @@ export function renderAppShell(root, { onAuthenticated, onLogout, refreshAll }) 
                     type="button"
                     class="sidebar-nav-item nav-item ${activeRoute === item.id ? 'active' : ''}"
                     data-nav-route="${item.id}"
+                    aria-current="${activeRoute === item.id ? 'page' : 'false'}"
                   >
                     ${icon(item.iconName, 16)}
                     <span>${item.label}</span>
@@ -269,7 +276,7 @@ export function renderAppShell(root, { onAuthenticated, onLogout, refreshAll }) 
             <div class="mobile-drawer-footer">
               <button type="button" class="btn btn-outline btn-sm btn-block" id="btn-drawer-cam50">
                 ${icon('barcode', 15)}
-                <span>${ui.inlineMobileScanner ? 'Desactivar Cámara 50%' : 'Activar Cámara 50% en POS'}</span>
+                <span>${ui.inlineMobileScanner ? 'Desactivar Cámara Integrada' : 'Activar Cámara en POS'}</span>
               </button>
               <button type="button" class="btn btn-ghost btn-sm btn-block" id="btn-drawer-logout">
                 ${icon('logout', 15)}
@@ -284,8 +291,8 @@ export function renderAppShell(root, { onAuthenticated, onLogout, refreshAll }) 
 
       <!-- Columna Principal de Contenido -->
       <div class="app-content-column">
-        <!-- Cabecera Compacta Superior -->
-        <header class="app-header">
+        <!-- Cabecera Compacta Superior con Material Liquid Glass -->
+        <header class="app-header liquid-glass-bar">
           <div class="header-left">
             ${
               owner
@@ -316,27 +323,27 @@ export function renderAppShell(root, { onAuthenticated, onLogout, refreshAll }) 
             ${
               st.isOnline === false
                 ? `
-              <span class="status-badge badge-danger" id="conn-status-pill" title="Sin conexión a internet. Tu carrito está protegido; las ventas requieren confirmación del servidor.">
+              <span class="status-badge badge-danger" id="conn-status-pill" title="Sin conexión a internet. Tu carrito está protegido.">
                 ${icon('alert', 13)}
-                <span>Sin conexión (Carrito protegido)</span>
+                <span>Sin conexión</span>
               </span>
             `
                 : st.backendConnectionLost
                   ? `
               <span class="status-badge badge-danger" id="conn-status-pill" title="${escapeHTML(st.backendConnectionError || 'Se perdió el acceso al servidor Kairo POS.')}">
                 ${icon('alert', 13)}
-                <span>Sin acceso al servidor</span>
+                <span>Sin servidor</span>
               </span>
             `
                   : !st.backendConnected
                     ? `
-              <span class="status-badge badge-warning" id="conn-status-pill" title="Ejecutando en modo Demo Local en este navegador (ej. GitHub Pages estático sin servidor compartido).">
+              <span class="status-badge badge-warning" id="conn-status-pill" title="Ejecutando en modo Demo Local en este navegador.">
                 ${icon('info', 13)}
-                <span>Modo Demo Local</span>
+                <span>Demo Local</span>
               </span>
             `
                     : `
-              <span class="status-badge badge-success hide-on-xs" id="conn-status-pill" title="Conectado en vivo a la base de datos compartida del negocio.">
+              <span class="status-badge badge-success hide-on-xs" id="conn-status-pill" title="Conectado a la base de datos SQLite compartida.">
                 ${icon('check', 13)}
                 <span>En línea</span>
               </span>
@@ -345,9 +352,9 @@ export function renderAppShell(root, { onAuthenticated, onLogout, refreshAll }) 
             ${
               st.pwaInstallPromptAvailable
                 ? `
-              <button type="button" class="btn btn-outline btn-xs" id="btn-header-install-pwa" title="Instalar Kairo POS en la pantalla de inicio">
+              <button type="button" class="btn btn-outline btn-xs" id="btn-header-install-pwa" title="Instalar Kairo POS">
                 ${icon('plus', 13)}
-                <span>Instalar App</span>
+                <span>Instalar</span>
               </button>
             `
                 : ''
@@ -357,7 +364,7 @@ export function renderAppShell(root, { onAuthenticated, onLogout, refreshAll }) 
               class="btn-icon btn-header-notif ${unreadNotifsCount > 0 ? 'has-unread' : ''}"
               id="btn-header-notifications"
               title="Notificaciones (${unreadNotifsCount} no leídas)"
-              aria-label="Abrir panel de notificaciones"
+              aria-label="Notificaciones (${unreadNotifsCount} no leídas)"
             >
               ${icon('bell', 16)}
               ${unreadNotifsCount > 0 ? `<span class="notif-badge">${unreadNotifsCount > 9 ? '9+' : unreadNotifsCount}</span>` : ''}
@@ -368,7 +375,7 @@ export function renderAppShell(root, { onAuthenticated, onLogout, refreshAll }) 
               class="btn-icon"
               id="btn-header-theme"
               title="${theme === 'dark' ? 'Cambiar a modo claro' : 'Cambiar a modo oscuro'}"
-              aria-label="Cambiar tema de color"
+              aria-label="${theme === 'dark' ? 'Cambiar a modo claro' : 'Cambiar a modo oscuro'}"
             >
               ${theme === 'dark' ? icon('sun', 16) : icon('moon', 16)}
             </button>
@@ -388,7 +395,7 @@ export function renderAppShell(root, { onAuthenticated, onLogout, refreshAll }) 
           st.notificationsOpen
             ? `
           <div class="notification-drawer-backdrop" id="notification-drawer-backdrop">
-            <aside class="notification-drawer" id="notification-drawer" role="dialog" aria-modal="true" aria-label="Historial de notificaciones">
+            <aside class="notification-drawer liquid-glass-drawer" id="notification-drawer" role="dialog" aria-modal="true" aria-label="Historial de notificaciones">
               <div class="notif-drawer-header">
                 <div class="notif-drawer-title-row">
                   ${icon('bell', 17)}
@@ -398,11 +405,7 @@ export function renderAppShell(root, { onAuthenticated, onLogout, refreshAll }) 
                 <div class="notif-drawer-actions">
                   ${
                     unreadNotifsCount > 0
-                      ? `
-                    <button type="button" class="btn btn-outline btn-xs" id="btn-notif-mark-all-read">
-                      Marcar todas leídas
-                    </button>
-                  `
+                      ? `<button type="button" class="btn btn-outline btn-xs" id="btn-notif-mark-all-read">Marcar todas leídas</button>`
                       : ''
                   }
                   <button type="button" class="btn-icon" id="btn-close-notif-drawer" aria-label="Cerrar notificaciones">
@@ -418,7 +421,7 @@ export function renderAppShell(root, { onAuthenticated, onLogout, refreshAll }) 
                   <div class="notif-empty-state">
                     <div class="notif-empty-icon">${icon('bell', 24)}</div>
                     <p class="notif-empty-title">Sin notificaciones pendientes</p>
-                    <p class="notif-empty-sub">Las alertas de ventas, stock y lotes se registrarán aquí.</p>
+                    <p class="notif-empty-sub">Las alertas de ventas, stock y lotes aparecerán aquí.</p>
                   </div>
                 `
                     : notificationsList
@@ -439,20 +442,12 @@ export function renderAppShell(root, { onAuthenticated, onLogout, refreshAll }) 
                           <div class="notif-card-footer">
                             ${
                               n.action_route && (owner || n.action_route === 'pos')
-                                ? `
-                              <button type="button" class="btn-link-xs" data-notif-route="${escapeHTML(n.action_route)}">
-                                Ir a ${escapeHTML(n.action_route)} →
-                              </button>
-                            `
+                                ? `<button type="button" class="btn-link-xs" data-notif-route="${escapeHTML(n.action_route)}">Ir a ${escapeHTML(n.action_route)} →</button>`
                                 : ''
                             }
                             ${
                               !n.read
-                                ? `
-                              <button type="button" class="btn btn-ghost btn-xs" data-notif-mark-read="${escapeHTML(n.id)}">
-                                Marcar como leída
-                              </button>
-                            `
+                                ? `<button type="button" class="btn btn-ghost btn-xs" data-notif-mark-read="${escapeHTML(n.id)}">Marcar leída</button>`
                                 : ''
                             }
                           </div>
@@ -472,12 +467,38 @@ export function renderAppShell(root, { onAuthenticated, onLogout, refreshAll }) 
         ${owner ? renderInteractiveTourHTML(st) : ''}
         ${owner ? renderOwnerQuickMetricsStrip(st) : ''}
 
+        <!-- Slot persistente para errores críticos (separado de toasts informativos) -->
+        ${
+          st.criticalAlert
+            ? `
+          <div class="toast-notification toast-error toast-critical-slot liquid-glass-toast" role="alert" aria-live="assertive">
+            <span class="toast-icon">${icon('alert', 15)}</span>
+            <span class="toast-msg">${escapeHTML(st.criticalAlert.message)}</span>
+            ${
+              st.criticalAlert.actionText && st.criticalAlert.actionRoute
+                ? `<button type="button" class="btn btn-outline btn-xs" data-alert-route="${escapeHTML(st.criticalAlert.actionRoute)}">${escapeHTML(st.criticalAlert.actionText)}</button>`
+                : ''
+            }
+            <button type="button" class="btn-icon btn-icon-subtle" id="btn-close-critical-alert" aria-label="Cerrar alerta de error">
+              ${icon('close', 14)}
+            </button>
+          </div>
+        `
+            : ''
+        }
+
+        <!-- Slot para notificaciones transitorias (ok/info, >= 4000ms) -->
         ${
           st.toast
             ? `
-          <div class="toast-notification toast-${escapeHTML(st.toast.type)}" role="status" aria-live="polite">
-            <span class="toast-icon">${icon(st.toast.type === 'ok' ? 'check' : st.toast.type === 'error' || st.toast.type === 'warning' ? 'alert' : 'info', 14)}</span>
+          <div class="toast-notification toast-${escapeHTML(st.toast.type)} liquid-glass-toast" role="status" aria-live="polite">
+            <span class="toast-icon">${icon(st.toast.type === 'ok' ? 'check' : st.toast.type === 'warning' ? 'alert' : 'info', 14)}</span>
             <span class="toast-msg">${escapeHTML(st.toast.message)}</span>
+            ${
+              st.toast.actionText && st.toast.actionRoute
+                ? `<button type="button" class="btn btn-outline btn-xs" data-toast-route="${escapeHTML(st.toast.actionRoute)}">${escapeHTML(st.toast.actionText)}</button>`
+                : ''
+            }
             <button type="button" class="btn-icon btn-icon-subtle" id="btn-close-toast" aria-label="Cerrar notificación">
               ${icon('close', 14)}
             </button>
@@ -492,27 +513,26 @@ export function renderAppShell(root, { onAuthenticated, onLogout, refreshAll }) 
           <div id="backend-connection-error-banner" class="alert-error" role="alert" style="margin: 8px 16px 0; display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap;">
             <div>
               <strong>Error de conexión con el servidor Kairo POS:</strong>
-              <span>${escapeHTML(st.backendConnectionError || 'Se perdió la comunicación con la base de datos central. Tu carrito está protegido; no se registrarán ventas hasta recuperar respuesta del servidor.')}</span>
+              <span>${escapeHTML(st.backendConnectionError || 'Se perdió la comunicación con la base de datos central. Tu carrito está protegido.')}</span>
             </div>
-            <button type="button" class="btn btn-outline btn-xs" id="btn-retry-backend-conn">
-              Reintentar conexión
-            </button>
+            <button type="button" class="btn btn-outline btn-xs" id="btn-retry-backend-conn">Reintentar</button>
           </div>
         `
             : ''
         }
 
-        <main class="app-main">
+        <main class="app-main" id="main-content" tabindex="-1">
           ${viewContentHTML}
         </main>
       </div>
 
-      <!-- Barra de Navegación Inferior (Bottom Navigation Bar) para Versión Celular -->
-      <nav class="app-bottom-nav" aria-label="Navegación móvil para el pulgar">
+      <!-- Dock Inferior Flotante con Liquid Glass Óptico para Celular (4/5 ranuras ergonómicas, sin Salir accidental) -->
+      <nav class="app-bottom-nav liquid-glass-dock" aria-label="Navegación móvil para el pulgar">
         <button
           type="button"
           class="bottom-nav-btn ${activeRoute === 'pos' && !st.mobileTicketOpen ? 'active' : ''}"
           data-nav-route="pos"
+          aria-current="${activeRoute === 'pos' && !st.mobileTicketOpen ? 'page' : 'false'}"
         >
           ${icon('pos', 18)}
           <span>POS</span>
@@ -525,6 +545,7 @@ export function renderAppShell(root, { onAuthenticated, onLogout, refreshAll }) 
             type="button"
             class="bottom-nav-btn ${activeRoute === 'products' ? 'active' : ''}"
             data-nav-route="products"
+            aria-current="${activeRoute === 'products' ? 'page' : 'false'}"
           >
             ${icon('products', 18)}
             <span>Productos</span>
@@ -546,9 +567,10 @@ export function renderAppShell(root, { onAuthenticated, onLogout, refreshAll }) 
           type="button"
           class="bottom-nav-thumb-pay ${itemsCount > 0 ? 'has-items' : ''}"
           id="btn-open-mobile-ticket"
+          aria-label="Abrir ticket de venta con ${itemsCount} artículos por ${formatCOP(total)}"
         >
           ${icon('cart', 17)}
-          <span>${itemsCount > 0 ? `${itemsCount} · ${formatCOP(total)}` : 'Ticket ($0)'}</span>
+          <span>${itemsCount > 0 ? `${itemsCount} · ${formatCOP(total)}` : 'Ticket'}</span>
         </button>
 
         ${
@@ -558,6 +580,7 @@ export function renderAppShell(root, { onAuthenticated, onLogout, refreshAll }) 
             type="button"
             class="bottom-nav-btn ${activeRoute === 'lots' ? 'active' : ''}"
             data-nav-route="lots"
+            aria-current="${activeRoute === 'lots' ? 'page' : 'false'}"
           >
             ${icon('lots', 18)}
             <span>Lotes</span>
@@ -566,6 +589,7 @@ export function renderAppShell(root, { onAuthenticated, onLogout, refreshAll }) 
             type="button"
             class="bottom-nav-btn ${st.mobileMenuOpen ? 'active' : ''}"
             id="btn-bottom-more-menu"
+            aria-expanded="${st.mobileMenuOpen ? 'true' : 'false'}"
           >
             ${icon('menu', 18)}
             <span>Más</span>
@@ -576,13 +600,10 @@ export function renderAppShell(root, { onAuthenticated, onLogout, refreshAll }) 
             type="button"
             class="bottom-nav-btn ${activeRoute === 'reviews' ? 'active' : ''}"
             data-nav-route="reviews"
+            aria-current="${activeRoute === 'reviews' ? 'page' : 'false'}"
           >
             ${icon('star', 18)}
             <span>Reseñas</span>
-          </button>
-          <button type="button" class="bottom-nav-btn" id="btn-bottom-logout">
-            ${icon('logout', 18)}
-            <span>Salir</span>
           </button>
         `
         }
@@ -606,9 +627,7 @@ export function renderAppShell(root, { onAuthenticated, onLogout, refreshAll }) 
     setState({ mobileMenuOpen: false })
   })
   root.querySelector('#mobile-drawer-backdrop')?.addEventListener('click', (e) => {
-    if (e.target.id === 'mobile-drawer-backdrop') {
-      setState({ mobileMenuOpen: false })
-    }
+    if (e.target.id === 'mobile-drawer-backdrop') setState({ mobileMenuOpen: false })
   })
 
   const handleToggleCam50 = async () => {
@@ -647,13 +666,10 @@ export function renderAppShell(root, { onAuthenticated, onLogout, refreshAll }) 
   const handleDoLogout = async () => {
     await stopInline50vhScanner()
     await logoutSession()
-    if (typeof onLogout === 'function') {
-      onLogout()
-    }
+    if (typeof onLogout === 'function') onLogout()
   }
   root.querySelector('#btn-header-logout')?.addEventListener('click', handleDoLogout)
   root.querySelector('#btn-sidebar-logout')?.addEventListener('click', handleDoLogout)
-  root.querySelector('#btn-bottom-logout')?.addEventListener('click', handleDoLogout)
   root.querySelector('#btn-drawer-logout')?.addEventListener('click', handleDoLogout)
 
   root.querySelector('#btn-header-install-pwa')?.addEventListener('click', async () => {
@@ -662,9 +678,7 @@ export function renderAppShell(root, { onAuthenticated, onLogout, refreshAll }) 
   })
 
   root.querySelector('#btn-retry-backend-conn')?.addEventListener('click', async () => {
-    if (typeof refreshAll === 'function') {
-      await refreshAll()
-    }
+    if (typeof refreshAll === 'function') await refreshAll()
   })
 
   root.querySelector('#btn-header-notifications')?.addEventListener('click', () => {
@@ -676,52 +690,41 @@ export function renderAppShell(root, { onAuthenticated, onLogout, refreshAll }) 
   })
 
   root.querySelector('#notification-drawer-backdrop')?.addEventListener('click', (e) => {
-    if (e.target.id === 'notification-drawer-backdrop') {
-      setState({ notificationsOpen: false })
-    }
+    if (e.target.id === 'notification-drawer-backdrop') setState({ notificationsOpen: false })
   })
 
   root.querySelector('#btn-notif-mark-all-read')?.addEventListener('click', () => {
-    const cur = getState()
-    markAllNotificationsReadSync(cur.user?.role)
+    markAllNotificationsReadSync(getState().user?.role)
     setState({})
   })
 
   root.querySelectorAll('[data-notif-mark-read]').forEach((btn) => {
     btn.addEventListener('click', () => {
-      const id = btn.getAttribute('data-notif-mark-read')
-      markNotificationReadSync(id)
+      markNotificationReadSync(btn.getAttribute('data-notif-mark-read'))
       setState({})
     })
   })
 
-  root.querySelectorAll('[data-notif-route]').forEach((btn) => {
+  root.querySelectorAll('[data-notif-route], [data-toast-route], [data-alert-route]').forEach((btn) => {
     btn.addEventListener('click', () => {
-      const targetRoute = btn.getAttribute('data-notif-route')
-      setState({ notificationsOpen: false })
-      navigateTo(targetRoute)
+      const targetRoute =
+        btn.getAttribute('data-notif-route') ||
+        btn.getAttribute('data-toast-route') ||
+        btn.getAttribute('data-alert-route')
+      setState({ notificationsOpen: false }, false)
+      if (targetRoute) navigateTo(targetRoute)
     })
   })
 
-  const btnCloseToast = root.querySelector('#btn-close-toast')
-  if (btnCloseToast) {
-    let dismissed = false
-    const handleDismissToast = (e) => {
-      if (dismissed) return
-      dismissed = true
-      e?.preventDefault()
-      e?.stopPropagation()
-      dismissToast()
-    }
-    btnCloseToast.addEventListener('pointerdown', handleDismissToast)
-    btnCloseToast.addEventListener('click', handleDismissToast)
-    btnCloseToast.addEventListener('keydown', (e) => {
-      if (e.key === 'Enter' || e.key === ' ' || e.key === 'Escape') {
-        handleDismissToast(e)
-      }
-    })
-  }
+  root.querySelector('#btn-close-toast')?.addEventListener('click', (e) => {
+    e.stopPropagation()
+    dismissToast()
+  })
 
+  root.querySelector('#btn-close-critical-alert')?.addEventListener('click', (e) => {
+    e.stopPropagation()
+    dismissCriticalAlert()
+  })
 
   if (owner) {
     bindInteractiveTourEvents(root, refreshAll)
@@ -745,6 +748,11 @@ export function renderAppShell(root, { onAuthenticated, onLogout, refreshAll }) 
     bindSettingsViewEvents(root, refreshAll)
   } else {
     bindPOSViewEvents(root, refreshAll)
+  }
+
+  // Notificar al motor óptico Liquid Glass para refrescar filtros si los elementos flotantes cambiaron
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent('kairo:dom-updated'))
   }
 }
 
@@ -774,10 +782,19 @@ export function bindKeyboardShortcuts(refreshAll) {
     } else if (e.key === 'Escape') {
       if (document.querySelector('.dialog-backdrop')) {
         closeDialog()
+      } else if (document.querySelector('#tour-modal-backdrop')) {
+        saveTourStateSync({ active: false })
+        setState({})
+      } else if (st.notificationsOpen) {
+        setState({ notificationsOpen: false })
       } else if (st.mobileMenuOpen) {
         setState({ mobileMenuOpen: false })
       } else if (st.mobileTicketOpen) {
         setState({ mobileTicketOpen: false })
+      } else if (st.criticalAlert) {
+        dismissCriticalAlert()
+      } else if (st.toast) {
+        dismissToast()
       }
     }
   })

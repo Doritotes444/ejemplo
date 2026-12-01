@@ -1,28 +1,33 @@
 /**
- * Cliente HTTP para comunicación con el servidor Kairo POS.
- * Envía cookies de sesión HttpOnly y respaldo de token Bearer en memoria/sesión,
- * gestiona errores de autorización (401/403) y validación (400/409).
+ * Cliente HTTP seguro para comunicación con el servidor Kairo POS.
+ * Usa cookies de sesión HttpOnly (credentials: 'same-origin') y NO persiste tokens en localStorage.
+ * Mantiene respaldo opcional únicamente en memoria de pestaña para compatibilidad con flujos SPA.
  */
 
-const TOKEN_STORAGE_KEY = 'kairo_session_token'
+const LEGACY_TOKEN_STORAGE_KEY = 'kairo_session_token'
+let inMemoryToken = ''
+
+// Limpiar cualquier token heredado de versiones anteriores en localStorage
+try {
+  if (typeof localStorage !== 'undefined') {
+    localStorage.removeItem(LEGACY_TOKEN_STORAGE_KEY)
+  }
+} catch {
+  // ignorar
+}
 
 export function getStoredToken() {
-  try {
-    return localStorage.getItem(TOKEN_STORAGE_KEY) || ''
-  } catch {
-    return ''
-  }
+  return inMemoryToken
 }
 
 export function setStoredToken(token) {
+  inMemoryToken = token ? String(token) : ''
   try {
-    if (!token) {
-      localStorage.removeItem(TOKEN_STORAGE_KEY)
-    } else {
-      localStorage.setItem(TOKEN_STORAGE_KEY, token)
+    if (typeof localStorage !== 'undefined') {
+      localStorage.removeItem(LEGACY_TOKEN_STORAGE_KEY)
     }
   } catch {
-    // ignore storage errors
+    // ignorar
   }
 }
 
@@ -35,28 +40,29 @@ export class ApiError extends Error {
 }
 
 export async function apiRequest(path, options = {}) {
-  const token = getStoredToken()
+  const method = String(options.method || 'GET').toUpperCase()
+  const hasBody = options.body !== undefined && options.body !== null
   const headers = {
     Accept: 'application/json',
-    ...(options.body ? { 'Content-Type': 'application/json' } : {}),
-    ...(token ? { Authorization: `Bearer ${token}` } : {}),
+    ...(hasBody ? { 'Content-Type': 'application/json' } : {}),
+    ...(inMemoryToken ? { Authorization: `Bearer ${inMemoryToken}` } : {}),
     ...(options.headers || {}),
   }
 
   const config = {
-    method: options.method || 'GET',
+    method,
     headers,
     credentials: 'same-origin',
   }
 
-  if (options.body !== undefined) {
+  if (hasBody) {
     config.body = typeof options.body === 'string' ? options.body : JSON.stringify(options.body)
   }
 
   let response
   try {
     response = await fetch(path, config)
-  } catch (networkErr) {
+  } catch {
     if (typeof window !== 'undefined') {
       window.dispatchEvent(
         new CustomEvent('kairo:backend-lost', {
@@ -100,10 +106,15 @@ export async function apiRequest(path, options = {}) {
       }
     }
     const errMessage = data?.error || `Error HTTP ${response.status}`
-    if (response.status === 401 && path !== '/api/auth/login' && path !== '/api/auth/status') {
+    if (
+      response.status === 401 &&
+      path !== '/api/auth/login' &&
+      path !== '/api/auth/status' &&
+      path !== '/api/auth/change-password'
+    ) {
       setStoredToken('')
       if (typeof window !== 'undefined') {
-        window.dispatchEvent(new CustomEvent('kairo:unauthorized'))
+        window.dispatchEvent(new CustomEvent('kairo:unauthorized', { detail: { message: errMessage } }))
       }
     }
     throw new ApiError(errMessage, response.status)

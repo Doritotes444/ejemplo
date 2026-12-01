@@ -13,11 +13,11 @@ const IDB_NAME = 'kairo_pos_idb_v4'
 const IDB_VERSION = 1
 
 export const LS_KEYS = {
-  STORE_PROFILE: 'tiendapp_store_profile_v4',
-  ACTIVE_SESSION: 'tiendapp_active_session_v4',
-  UI_SETTINGS: 'tiendapp_ui_settings_v4',
-  TOUR_STATE: 'tiendapp_tour_state_v4',
-  NOTIFICATIONS: 'tiendapp_notifications_v1',
+  STORE_PROFILE: 'kairo_store_profile_v4',
+  ACTIVE_SESSION: 'kairo_active_session_v4',
+  UI_SETTINGS: 'kairo_ui_settings',
+  TOUR_STATE: 'kairo_tour_state_v4',
+  NOTIFICATIONS: 'kairo_notifications_v1',
 }
 
 const DEFAULT_UI_SETTINGS = {
@@ -26,6 +26,12 @@ const DEFAULT_UI_SETTINGS = {
   requireTransferPhoto: false,
   compactDensity: false,
   inlineMobileScanner: false,
+  glassQuality: 'auto',
+  reducedTransparency: false,
+  nequiAccount: '',
+  daviplataAccount: '',
+  bancolombiaAccount: '',
+  paymentQrDataUrl: '',
 }
 
 let dbPromise = null
@@ -271,42 +277,52 @@ export function saveUISettingsSync(patch) {
       'data-density',
       next.compactDensity ? 'compact' : 'comfortable'
     )
+    document.documentElement.setAttribute(
+      'data-reduced-transparency',
+      next.reducedTransparency ? 'true' : 'false'
+    )
+    if (next.glassQuality && next.glassQuality !== 'auto') {
+      document.documentElement.setAttribute('data-glass-tier', next.glassQuality)
+    } else {
+      document.documentElement.removeAttribute('data-glass-tier')
+    }
   }
   return next
 }
 
+function getScopedTourKey() {
+  const active = getActiveSessionSync()
+  return active?.id ? `${LS_KEYS.TOUR_STATE}_${active.id}` : LS_KEYS.TOUR_STATE
+}
+
 /**
  * Gestión del Tutorial Interactivo Paso a Paso (Tour)
- * Pasos:
- * 1 -> Crear su primer producto
- * 2 -> Hacer una venta de prueba en el POS
- * 3 -> Ver cómo se descontó el stock en Inventario/Kardex
- * 4 -> Completado
  */
 export function getTourStateSync() {
   try {
-    const raw = localStorage.getItem(LS_KEYS.TOUR_STATE)
+    const raw = localStorage.getItem(getScopedTourKey())
     if (raw) return JSON.parse(raw)
   } catch {
     // ignore
   }
   return {
-    active: true,
+    active: false,
     step: 1,
     completed: false,
+    manualStep: false,
   }
 }
 
 export function saveTourStateSync(patch) {
   const current = getTourStateSync()
   const next = { ...current, ...patch }
-  localStorage.setItem(LS_KEYS.TOUR_STATE, JSON.stringify(next))
+  localStorage.setItem(getScopedTourKey(), JSON.stringify(next))
   return next
 }
 
 export function syncTourProgress(productsCount, salesCount) {
   const cur = getTourStateSync()
-  if (cur.completed || !cur.active) return cur
+  if (cur.completed || !cur.active || cur.manualStep) return cur
 
   let nextStep = cur.step
   if (productsCount === 0) {
@@ -342,6 +358,22 @@ export function getStoredNotificationsSync(role = 'all') {
   }
 }
 
+export function removeNotificationsByDedupeKeysSync(keys = []) {
+  if (!keys.length) return
+  try {
+    const raw = localStorage.getItem(LS_KEYS.NOTIFICATIONS)
+    let list = raw ? JSON.parse(raw) : []
+    if (!Array.isArray(list)) return
+    const keySet = new Set(keys)
+    const filtered = list.filter((n) => !n.dedupeKey || !keySet.has(n.dedupeKey))
+    if (filtered.length !== list.length) {
+      localStorage.setItem(LS_KEYS.NOTIFICATIONS, JSON.stringify(filtered))
+    }
+  } catch {
+    // ignore
+  }
+}
+
 export function saveNotificationSync({
   type = 'info',
   title = '',
@@ -364,11 +396,11 @@ export function saveNotificationSync({
 
     const newNotif = {
       id: `notif_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
-      type, // 'info' | 'ok' | 'warning' | 'error'
+      type,
       title: String(title || ''),
       message: String(message || ''),
       dedupeKey: dedupeKey || null,
-      role_scope, // 'all' | 'dueno' | 'tendero'
+      role_scope,
       action_route: action_route || null,
       read: false,
       created_at: new Date().toISOString(),
@@ -421,13 +453,16 @@ export function getUnreadNotificationsCountSync(role = 'all') {
 
 export function generateSystemAlertsSync({ products = [], lots = [], user = null }) {
   if (!user || user.role !== 'dueno') return
-  const now = new Date()
+  const todayISO = getTodayISO()
+  const resolvedKeys = []
 
   for (const p of products) {
     if (!p.is_active) continue
-    const stock = Number(p.available_stock || 0)
-    const minStock = Number(p.min_stock_alert || 5)
+    const stock = Number(p.available_stock ?? 0)
+    const minStock =
+      p.min_stock !== undefined && p.min_stock !== null ? Number(p.min_stock) : 5
     if (stock <= 0) {
+      resolvedKeys.push(`stock_low_${p.id}`)
       saveNotificationSync({
         type: 'error',
         title: 'Producto Agotado',
@@ -436,41 +471,54 @@ export function generateSystemAlertsSync({ products = [], lots = [], user = null
         role_scope: 'dueno',
         action_route: 'products',
       })
-    } else if (stock <= minStock) {
+    } else if (minStock > 0 && stock <= minStock) {
+      resolvedKeys.push(`stock_zero_${p.id}`)
       saveNotificationSync({
         type: 'warning',
         title: 'Stock Mínimo Alcanzado',
-        message: `El producto "${p.name}" cuenta con solo ${stock} ${p.unit} (mínimo: ${minStock}).`,
+        message: `El producto "${p.name}" cuenta con ${stock} ${p.unit} (mínimo: ${minStock}).`,
         dedupeKey: `stock_low_${p.id}`,
         role_scope: 'dueno',
         action_route: 'products',
       })
+    } else {
+      resolvedKeys.push(`stock_zero_${p.id}`, `stock_low_${p.id}`)
     }
   }
 
   for (const l of lots) {
-    if (!l.expiration_date) continue
-    const expDate = new Date(`${l.expiration_date}T23:59:59`)
-    const diffDays = Math.ceil((expDate.getTime() - now.getTime()) / (1000 * 60 * 60 * 24))
-    if (diffDays <= 0) {
+    const qty = Number(l.available_quantity ?? 0)
+    if (!l.expiration_date || qty <= 0) {
+      resolvedKeys.push(`lot_exp_${l.id}`, `lot_soon_${l.id}`)
+      continue
+    }
+    const statusInfo = computeLotStatus(l, todayISO)
+    if (statusInfo.status === 'VENCIDO') {
+      resolvedKeys.push(`lot_soon_${l.id}`)
       saveNotificationSync({
         type: 'error',
         title: 'Lote Vencido',
-        message: `El lote ${l.lot_number} de "${l.product_name}" venció el ${l.expiration_date}.`,
+        message: `El lote ${l.lot_number} de "${l.product_name}" (${qty} ${l.product_unit || 'und'}) venció el ${l.expiration_date}.`,
         dedupeKey: `lot_exp_${l.id}`,
         role_scope: 'dueno',
         action_route: 'lots',
       })
-    } else if (diffDays <= 30) {
+    } else if (statusInfo.status === 'PROXIMO_A_VENCER') {
       saveNotificationSync({
         type: 'warning',
         title: 'Lote Próximo a Vencer',
-        message: `El lote ${l.lot_number} de "${l.product_name}" vence en ${diffDays} días (${l.expiration_date}).`,
+        message: `El lote ${l.lot_number} de "${l.product_name}" vence en ${statusInfo.days_to_expire} días (${l.expiration_date}).`,
         dedupeKey: `lot_soon_${l.id}`,
         role_scope: 'dueno',
         action_route: 'lots',
       })
+    } else {
+      resolvedKeys.push(`lot_exp_${l.id}`, `lot_soon_${l.id}`)
     }
+  }
+
+  if (resolvedKeys.length > 0) {
+    removeNotificationsByDedupeKeysSync(resolvedKeys)
   }
 }
 
@@ -577,23 +625,60 @@ export async function loadOptional400Catalog(currentUser) {
  * REQUISITO ESTRICTO: Cuando un dueño se registra, su tienda debe estar EN BLANCO.
  * No se agregan los 400 productos automáticamente; se inicia el Tutorial Paso a Paso en el Paso 1.
  */
+async function hashLocalPassword(raw) {
+  const input = `kairo_local_salt_v1:${String(raw || '')}`
+  try {
+    if (typeof crypto !== 'undefined' && crypto.subtle) {
+      const data = new TextEncoder().encode(input)
+      const digest = await crypto.subtle.digest('SHA-256', data)
+      return `sha256$${Array.from(new Uint8Array(digest))
+        .map((b) => b.toString(16).padStart(2, '0'))
+        .join('')}`
+    }
+  } catch {
+    // fallback non-browser test runtime
+  }
+  return `plain$${String(raw || '')}`
+}
+
+async function verifyLocalPassword(raw, stored) {
+  if (!stored) return false
+  if (String(stored).startsWith('sha256$')) {
+    return (await hashLocalPassword(raw)) === stored
+  }
+  if (String(stored).startsWith('plain$')) {
+    return `plain$${String(raw || '')}` === stored
+  }
+  return String(raw || '') === String(stored)
+}
+
+function sanitizeUserRecord(u) {
+  if (!u) return null
+  const { password, password_hash, ...safe } = u
+  return safe
+}
+
 export async function registerStoreOnboarding(payload) {
   const nit = String(payload.nit || '').trim()
-  const owner_name = String(payload.owner_name || '').trim()
+  const owner_name = String(payload.owner_name || payload.full_name || '').trim()
   const owner_document = String(payload.owner_document || '').trim()
   const store_name = String(payload.store_name || '').trim()
   const address = String(payload.address || '').trim()
   const neighborhood = String(payload.neighborhood || '').trim()
+  const phone = String(payload.phone || '').trim()
+  const city = String(payload.city || '').trim()
   const username = String(payload.username || 'dueno').trim().toLowerCase()
-  const password = String(payload.password || 'Password2026!')
+  const password = String(payload.password || '')
 
-  if (!nit || !owner_name || !owner_document || !store_name || !address || !neighborhood) {
+  if (!nit || !owner_name || !store_name) {
     throw new Error(
-      'Todos los datos del establecimiento son obligatorios: NIT, Nombre del dueño, Documento de identidad, Nombre del local, Dirección y Barrio.'
+      'Debes completar al menos Nombre del dueño, Nombre del negocio y NIT.'
     )
   }
+  if (password.length < 8) {
+    throw new Error('La contraseña debe tener mínimo 8 caracteres.')
+  }
 
-  // Limpiar productos, lotes y ventas previos para garantizar una tienda 100% en blanco al registrarse
   await Promise.all([
     clearObjectStore('products'),
     clearObjectStore('lots'),
@@ -612,9 +697,12 @@ export async function registerStoreOnboarding(payload) {
     store_name,
     address,
     neighborhood,
+    phone,
+    city,
     registered_at: nowISO,
   }
 
+  const ownerHash = await hashLocalPassword(password)
   const ownerUser = {
     id: 'usr-dueno-1',
     username,
@@ -622,44 +710,15 @@ export async function registerStoreOnboarding(payload) {
     document_id: owner_document,
     role: 'dueno',
     role_name: 'Dueño',
-    password,
-    is_active: true,
-    created_at: nowISO,
-  }
-
-  const tenderoUser = {
-    id: 'usr-tendero-1',
-    username: 'tendero',
-    full_name: 'Operador de Caja (Tendero)',
-    document_id: '1000000001',
-    role: 'tendero',
-    role_name: 'Tendero',
-    password: 'Tendero2026!',
+    password_hash: ownerHash,
     is_active: true,
     created_at: nowISO,
   }
 
   await putInStore('store_profile', profile)
   await putInStore('users', ownerUser)
-  await putInStore('users', tenderoUser)
-
-  // Sembrar una reseña inicial de bienvenida en el Muro de Reseñas Privado
-  const existingReviews = await getAllFromStore('reviews')
-  if (existingReviews.length === 0) {
-    await putInStore('reviews', {
-      id: 'rev-welcome-1',
-      author_name: owner_name,
-      author_role: 'Dueño',
-      store_name,
-      rating: 5,
-      category: 'Diseño y Usabilidad',
-      comment: `Tienda "${store_name}" configurada exitosamente en TiendApp. Lista para operar en PC y móvil.`,
-      created_at: nowISO,
-    })
-  }
 
   localStorage.setItem(LS_KEYS.STORE_PROFILE, JSON.stringify(profile))
-  saveTourStateSync({ active: true, step: 1, completed: false })
 
   const sessionUser = {
     id: ownerUser.id,
@@ -671,6 +730,7 @@ export async function registerStoreOnboarding(payload) {
     store: profile,
   }
   setActiveSessionSync(sessionUser)
+  saveTourStateSync({ active: true, step: 1, completed: false, manualStep: false })
   return { profile, user: sessionUser }
 }
 
@@ -800,10 +860,41 @@ export async function getEnrichedLots(currentUser) {
     })
 }
 
-export async function getInventoryMovements(currentUser) {
+function isoToColombiaDate(isoStr) {
+  if (!isoStr) return ''
+  try {
+    return new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'America/Bogota',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    }).format(new Date(isoStr))
+  } catch {
+    return String(isoStr).slice(0, 10)
+  }
+}
+
+export async function getInventoryMovements(currentUser, filters = {}) {
   assertOwnerAccess(currentUser, 'consultar el historial de movimientos (Kardex)')
   const movs = await getAllFromStore('movements')
-  return movs.sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)))
+  return movs
+    .filter((m) => {
+      if (filters.product_id && filters.product_id !== 'ALL' && m.product_id !== filters.product_id) {
+        return false
+      }
+      if (
+        filters.movement_type &&
+        filters.movement_type !== 'ALL' &&
+        m.movement_type !== filters.movement_type
+      ) {
+        return false
+      }
+      const d = isoToColombiaDate(m.created_at)
+      if (filters.date_from && d < filters.date_from) return false
+      if (filters.date_to && d > filters.date_to) return false
+      return true
+    })
+    .sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)))
 }
 
 export async function createLocalSale(payload, currentUser) {
@@ -823,7 +914,6 @@ export async function createLocalSale(payload, currentUser) {
     getAllFromStore('sales'),
   ])
 
-  // Idempotencia estricta por client_operation_id: evita duplicar ventas y descuentos ante doble clic o reintento
   const clientOpId = payload.client_operation_id ? String(payload.client_operation_id).trim() : ''
   if (clientOpId) {
     const duplicate = existingSales.find((s) => s.client_operation_id === clientOpId)
@@ -832,7 +922,6 @@ export async function createLocalSale(payload, currentUser) {
     }
   }
 
-  // Consolidar líneas repetidas del mismo producto antes de asignar lotes
   const consolidatedMap = new Map()
   for (const line of rawItems) {
     const pid = String(line.product_id || '').trim()
@@ -847,10 +936,9 @@ export async function createLocalSale(payload, currentUser) {
   const today = getTodayISO()
   const nowISO = new Date().toISOString()
   const prodMap = new Map(products.map((p) => [p.id, p]))
-  // Clonar lotes para no mutar registros originales si ocurre un error de validación a mitad del proceso
   const clonedLots = lots.map((l) => ({ ...l }))
 
-  let total = 0
+  let subtotal = 0
   const saleItems = []
   const updatedLotsMap = new Map()
   const movementsToCreate = []
@@ -917,8 +1005,8 @@ export async function createLocalSale(payload, currentUser) {
       })
     }
 
-    const lineSubtotal = Math.round(qtyNeeded * Number(p.sale_price))
-    total += lineSubtotal
+    const lineSubtotal = Math.round(qtyNeeded * Number(p.sale_price) * 100) / 100
+    subtotal = Math.round((subtotal + lineSubtotal) * 100) / 100
 
     saleItems.push({
       product_id: p.id,
@@ -932,33 +1020,69 @@ export async function createLocalSale(payload, currentUser) {
     })
   }
 
+  const discountAmount = Math.min(
+    Math.max(0, Math.round((Number(payload.discount_amount) || 0) * 100) / 100),
+    subtotal
+  )
+  const taxableBase = Math.round(Math.max(0, subtotal - discountAmount) * 100) / 100
+  const taxRate = Math.min(Math.max(0, Number(payload.tax_rate) || 0), 30)
+  const taxAmount = taxRate > 0 ? Math.round(((taxableBase * taxRate) / 100) * 100) / 100 : 0
+  const total = Math.round((taxableBase + taxAmount) * 100) / 100
+
   const paymentMethod = payload.payment_method || 'efectivo'
   const methodLabels = {
     efectivo: 'Efectivo',
-    nequi: 'Nequi (Transferencia)',
-    bancolombia: 'Bancolombia (Transferencia)',
+    nequi: 'Nequi',
+    bancolombia: 'Bancolombia',
     daviplata: 'Daviplata',
+    transferencia: 'Transferencia bancaria',
+    mixto: 'Pago mixto',
   }
   if (!methodLabels[paymentMethod]) {
     throw new Error('Método de pago no válido.')
   }
 
-  const hasExplicitCash =
-    paymentMethod === 'efectivo' &&
-    payload.amount_received !== undefined &&
-    payload.amount_received !== null &&
-    payload.amount_received !== ''
+  let amountReceived = total
+  let changeAmount = 0
+  let paymentBreakdown = null
 
-  const amountReceived = hasExplicitCash ? Number(payload.amount_received) : total
-
-  if (
-    paymentMethod === 'efectivo' &&
-    (!Number.isFinite(amountReceived) || amountReceived < total)
-  ) {
-    throw new Error('El efectivo recibido es menor al total a cobrar.')
+  if (paymentMethod === 'efectivo') {
+    const hasExplicitCash =
+      payload.amount_received !== undefined &&
+      payload.amount_received !== null &&
+      payload.amount_received !== ''
+    amountReceived = hasExplicitCash ? Number(payload.amount_received) : total
+    if (!Number.isFinite(amountReceived) || amountReceived < total) {
+      throw new Error('El efectivo recibido es menor al total a cobrar.')
+    }
+    changeAmount = Math.round(Math.max(0, amountReceived - total) * 100) / 100
+    paymentBreakdown = { cash_amount: total, transfer_amount: 0, transfer_channel: null }
+  } else if (paymentMethod === 'mixto') {
+    const bd = payload.payment_breakdown || {}
+    const cashPart = Number(bd.cash_amount || 0)
+    const transferPart = Number(bd.transfer_amount || 0)
+    if (!Number.isFinite(cashPart) || !Number.isFinite(transferPart) || cashPart <= 0 || transferPart <= 0) {
+      throw new Error('El pago mixto requiere monto mayor a $0 en efectivo y transferencia.')
+    }
+    if (transferPart > total) {
+      throw new Error('La transferencia en pago mixto no puede superar el total de la venta.')
+    }
+    const cashNeeded = Math.round((total - transferPart) * 100) / 100
+    if (cashPart < cashNeeded) {
+      throw new Error('Efectivo insuficiente para cubrir el saldo del pago mixto.')
+    }
+    changeAmount = Math.round(Math.max(0, cashPart - cashNeeded) * 100) / 100
+    amountReceived = Math.round((cashPart + transferPart) * 100) / 100
+    paymentBreakdown = {
+      cash_amount: cashNeeded,
+      cash_received: cashPart,
+      transfer_amount: transferPart,
+      transfer_channel: bd.transfer_channel || 'nequi',
+    }
+  } else {
+    paymentBreakdown = { cash_amount: 0, transfer_amount: total, transfer_channel: paymentMethod }
   }
 
-  // Calcular siguiente folio de manera segura a partir del máximo existente
   let maxFolioNum = 0
   for (const s of existingSales) {
     const match = String(s.folio || '').match(/(\d+)$/)
@@ -975,6 +1099,7 @@ export async function createLocalSale(payload, currentUser) {
   const saleRecord = {
     id: `sale-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
     folio,
+    status: 'COMPLETADA',
     client_operation_id: clientOpId || folio,
     created_at: nowISO,
     date_iso: today,
@@ -983,10 +1108,15 @@ export async function createLocalSale(payload, currentUser) {
     seller_username: actor.username || 'tendero',
     payment_method: paymentMethod,
     payment_method_name: methodLabels[paymentMethod],
-    subtotal: total,
+    payment_breakdown: paymentBreakdown,
+    subtotal,
+    discount_amount: discountAmount,
+    tax_rate: taxRate,
+    tax_amount: taxAmount,
     total,
     amount_received: amountReceived,
-    change_amount: Math.max(0, amountReceived - total),
+    change_amount: changeAmount,
+    print_count: 0,
     notes: saleNotes,
     items: saleItems,
     store_snapshot: storeProfile || null,
@@ -1015,7 +1145,6 @@ export async function createLocalSale(payload, currentUser) {
     tx.onabort = () => reject(tx.error || new Error('Transacción abortada al guardar la venta.'))
   })
 
-  // Actualizar progreso del tutorial (Paso 2 -> Paso 3 al registrar primera venta)
   syncTourProgress(products.length, existingSales.length + 1)
 
   return saleRecord
@@ -1024,8 +1153,11 @@ export async function createLocalSale(payload, currentUser) {
 export function computeOwnerQuickMetrics(products = [], sales = []) {
   const today = getTodayISO()
 
-  const todaySales = sales.filter((s) => {
-    const sDate = s.date_iso || String(s.created_at || '').slice(0, 10)
+  // Excluir ventas anuladas de los indicadores comerciales
+  const activeSales = sales.filter((s) => String(s.status || 'COMPLETADA').toUpperCase() !== 'ANULADA')
+
+  const todaySales = activeSales.filter((s) => {
+    const sDate = s.date_iso || isoToColombiaDate(s.created_at)
     return sDate === today
   })
 
@@ -1035,7 +1167,7 @@ export function computeOwnerQuickMetrics(products = [], sales = []) {
   ).length
 
   const tally = new Map()
-  for (const s of sales) {
+  for (const s of activeSales) {
     for (const item of s.items || []) {
       const prev = tally.get(item.product_id) || {
         product_id: item.product_id,
@@ -1058,9 +1190,10 @@ export function computeOwnerQuickMetrics(products = [], sales = []) {
   }
 
   const activeProducts = products.filter((p) => p.is_active)
-  const lowStockProducts = activeProducts.filter(
-    (p) => Number(p.available_stock || 0) <= Number(p.min_stock ?? 5)
-  )
+  const lowStockProducts = activeProducts.filter((p) => {
+    const minStock = p.min_stock !== undefined && p.min_stock !== null ? Number(p.min_stock) : 5
+    return Number(p.available_stock || 0) <= minStock
+  })
   const outOfStockProducts = activeProducts.filter((p) => Number(p.available_stock || 0) <= 0)
 
   return {
@@ -1069,7 +1202,7 @@ export function computeOwnerQuickMetrics(products = [], sales = []) {
     today_sales_count: todaySales.length,
     verified_transfers_count: verifiedTransfersCount,
     top_product: topProduct || {
-      name: 'Sin ventas registradas hoy',
+      name: 'Sin ventas registradas',
       sku: '—',
       quantity: 0,
       revenue: 0,
@@ -1669,7 +1802,7 @@ export async function getUsersLocal(currentUser) {
     getAllFromStore('sales'),
   ])
   return users.map((u) => ({
-    ...u,
+    ...sanitizeUserRecord(u),
     total_sales_count: sales.filter((s) => s.seller_id === u.id).length,
   }))
 }
@@ -1700,12 +1833,12 @@ export async function createUserLocal(payload, currentUser) {
     document_id: String(payload?.document_id || '').trim(),
     role,
     role_name: role === 'dueno' ? 'Dueño' : 'Tendero',
-    password,
+    password_hash: await hashLocalPassword(password),
     is_active: true,
     created_at: new Date().toISOString(),
   }
   await putInStore('users', newUser)
-  return newUser
+  return sanitizeUserRecord(newUser)
 }
 
 export async function updateUserLocal(userId, payload, currentUser) {
@@ -1738,11 +1871,12 @@ export async function updateUserLocal(userId, payload, currentUser) {
     if (String(payload.password).length < 8) {
       throw new Error('La nueva contraseña debe tener mínimo 8 caracteres.')
     }
-    target.password = String(payload.password)
+    target.password_hash = await hashLocalPassword(String(payload.password))
+    delete target.password
   }
 
   await putInStore('users', target)
-  return target
+  return sanitizeUserRecord(target)
 }
 
 export async function authenticateLocalUser(username, password) {
@@ -1756,7 +1890,9 @@ export async function authenticateLocalUser(username, password) {
   if (!found.is_active) {
     throw new Error('Esta cuenta de usuario se encuentra desactivada.')
   }
-  if (found.password !== String(password)) {
+  const storedSecret = found.password_hash || found.password || ''
+  const valid = await verifyLocalPassword(String(password), storedSecret)
+  if (!valid) {
     throw new Error('Usuario o contraseña incorrectos.')
   }
 
