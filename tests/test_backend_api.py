@@ -26,25 +26,32 @@ from backend.services import (
     adjust_lot_inventory,
     authenticate_google_user,
     authenticate_user,
+    change_own_password,
     close_cash_shift,
     complete_google_store_registration,
     create_category,
     create_lot,
+    create_partial_return,
     create_product,
+    create_review,
     create_user,
     format_shift_detail,
     get_current_cash_shift,
     is_system_initialized,
     list_all_lots,
+    list_categories,
     list_inventory_movements,
     list_products,
+    list_reviews,
     list_sales,
     list_users,
     migrate_local_data_to_store,
     open_cash_shift,
     register_cash_expense,
     register_sale,
+    register_sale_print,
     setup_initial_owner,
+    update_store_profile,
     update_user,
     void_sale,
 )
@@ -927,20 +934,30 @@ class KairoSystemTestSuite(unittest.TestCase):
                 }
             )
 
+            # Sin la bandera de prueba offline, un JWT con firma simulada DEBE ser rechazado (401)
+            os.environ.pop("KAIRO_ALLOW_UNVERIFIED_GOOGLE_JWT_FOR_TESTS", None)
+            with self.assertRaises(DomainError) as ctx_forged:
+                with transaction() as conn:
+                    authenticate_google_user(conn, {"credential": valid_jwt})
+            self.assertEqual(ctx_forged.exception.status_code, 401)
+
+            # Activar verificación offline controlada únicamente para validar claims iss/aud/exp y ticket HMAC
+            os.environ["KAIRO_ALLOW_UNVERIFIED_GOOGLE_JWT_FOR_TESTS"] = "1"
+
             with transaction() as conn:
                 res_first = authenticate_google_user(conn, {"credential": valid_jwt})
             self.assertFalse(res_first["registered"])
             self.assertTrue(res_first["needs_registration"])
             self.assertEqual(res_first["auth_mode"], "google_gis_real")
             self.assertEqual(res_first["google_profile"]["email"], "comerciante.real@gmail.com")
+            self.assertTrue(res_first.get("registration_ticket"))
 
-            # Completar registro de la cuenta nueva autenticada por GIS
+            # Completar registro de la cuenta nueva autenticada por GIS usando su ticket firmado
             with transaction() as conn:
                 reg_done = complete_google_store_registration(
                     conn,
                     {
-                        "google_sub": "gis_real_sub_990011",
-                        "google_email": "comerciante.real@gmail.com",
+                        "registration_ticket": res_first["registration_ticket"],
                         "full_name": "Laura Gómez",
                         "store_name": "Abastos La Colina",
                         "nit": "901.555.777-9",
@@ -990,6 +1007,7 @@ class KairoSystemTestSuite(unittest.TestCase):
             self.assertEqual(ctx_exp.exception.status_code, 401)
         finally:
             os.environ.pop("GOOGLE_CLIENT_ID", None)
+            os.environ.pop("KAIRO_ALLOW_UNVERIFIED_GOOGLE_JWT_FOR_TESTS", None)
 
         # Simular registro de producto, turno y venta antes de un reinicio/redespliegue del contenedor
         with transaction() as conn:
@@ -1027,6 +1045,399 @@ class KairoSystemTestSuite(unittest.TestCase):
             self.assertEqual(persisted_sale["total"], 13000)
             self.assertEqual(persisted_prod["available_stock"], 8)
             self.assertEqual(persisted_shift["expected_cash"], 58000)
+
+    def test_11_multi_tenant_same_sku_barcode_category_and_folios(self):
+        with transaction() as conn:
+            owner1 = setup_initial_owner(
+                conn,
+                {
+                    "username": "dueno_t1",
+                    "full_name": "Dueño Uno",
+                    "password": "Password123!",
+                    "store_id": "store_one",
+                    "store_name": "Tienda Uno",
+                    "nit": "900.000.001-1",
+                },
+            )["user"]
+            owner2 = complete_google_store_registration(
+                conn,
+                {
+                    "google_sub": "sub_store_two",
+                    "google_email": "dos@tienda.co",
+                    "full_name": "Dueño Dos",
+                    "store_name": "Tienda Dos",
+                    "nit": "900.000.002-2",
+                },
+            )["user"]
+
+            # Misma categoría, mismo SKU y mismo código de barras en tiendas distintas
+            cat1 = create_category(conn, owner1, {"name": "Lácteos Especiales"})
+            cat2 = create_category(conn, owner2, {"name": "Lácteos Especiales"})
+            self.assertNotEqual(cat1["id"], cat2["id"])
+
+            p1 = create_product(
+                conn,
+                owner1,
+                {
+                    "name": "Leche Alquería 1L",
+                    "sku": "LEC-001",
+                    "barcode": "7702129000011",
+                    "category_id": cat1["id"],
+                    "sale_price": 4800,
+                    "initial_lot": {"quantity": 10, "unit_cost": 3500},
+                },
+            )
+            p2 = create_product(
+                conn,
+                owner2,
+                {
+                    "name": "Leche Alquería 1L",
+                    "sku": "LEC-001",
+                    "barcode": "7702129000011",
+                    "category_id": cat2["id"],
+                    "sale_price": 5000,
+                    "initial_lot": {"quantity": 10, "unit_cost": 3600},
+                },
+            )
+            # Auto-SKU cuando se omite sku
+            p_auto = create_product(
+                conn,
+                owner1,
+                {
+                    "name": "Arequipe Alpina 250g",
+                    "sale_price": 7200,
+                },
+            )
+            self.assertTrue(p_auto["sku"].startswith("AREQ-"))
+
+            # No debe permitir asignar categoría de otra tienda
+            with self.assertRaises(DomainError):
+                create_product(
+                    conn,
+                    owner1,
+                    {
+                        "name": "Producto Cruzado",
+                        "category_id": cat2["id"],
+                        "sale_price": 1000,
+                    },
+                )
+
+            # Folios independientes VTA-00001 en cada tienda sin colisionar
+            s1 = register_sale(
+                conn,
+                owner1,
+                {"payment_method": "efectivo", "items": [{"product_id": p1["id"], "quantity": 1}]},
+            )
+            s2 = register_sale(
+                conn,
+                owner2,
+                {"payment_method": "efectivo", "items": [{"product_id": p2["id"], "quantity": 1}]},
+            )
+            self.assertEqual(s1["folio"], "POS-000001")
+            self.assertEqual(s2["folio"], "POS-000001")
+
+        # Categorías de main_store no se filtran hacia otras tiendas
+        with readonly_connection() as conn:
+            cats_owner1 = list_categories(conn, owner1)
+            self.assertEqual(len([c for c in cats_owner1 if c["id"] == cat2["id"]]), 0)
+
+    def test_12_discounts_iva_mixed_payments_print_and_partial_returns(self):
+        with transaction() as conn:
+            owner = setup_initial_owner(
+                conn,
+                {
+                    "username": "dueno_mix",
+                    "full_name": "Dueño Mixto",
+                    "password": "Password123!",
+                },
+            )["user"]
+            prod = create_product(
+                conn,
+                owner,
+                {
+                    "name": "Aceite Girasol 1L",
+                    "sku": "ACE-GIR-1L",
+                    "unit": "und",
+                    "sale_price": 10000,
+                    "initial_lot": {"quantity": 10, "unit_cost": 7000},
+                },
+            )
+            shift = open_cash_shift(conn, owner, {"opening_cash": 100000})
+
+            # 3 unidades x $10.000 = $30.000; descuento $5.000 -> base $25.000; IVA 19% = $4.750 -> Total $29.750
+            # Pago mixto: $15.000 efectivo + $14.750 nequi
+            sale = register_sale(
+                conn,
+                owner,
+                {
+                    "payment_method": "mixto",
+                    "discount_amount": 5000,
+                    "tax_rate": 19,
+                    "payment_breakdown": {
+                        "cash_amount": 15000,
+                        "transfer_amount": 14750,
+                        "transfer_channel": "nequi",
+                    },
+                    "items": [{"product_id": prod["id"], "quantity": 3}],
+                },
+            )
+            self.assertEqual(sale["subtotal"], 30000)
+            self.assertEqual(sale["discount_amount"], 5000)
+            self.assertEqual(sale["tax_rate"], 19)
+            self.assertEqual(sale["tax_amount"], 4750)
+            self.assertEqual(sale["total"], 29750)
+            self.assertEqual(sale["payment_method"], "mixto")
+
+            # Registrar impresión incrementa print_count
+            printed = register_sale_print(conn, owner, sale["id"])
+            self.assertEqual(printed["print_count"], 1)
+
+            # Verificar caja: base 100.000 + efectivo 15.000 = 115.000; transferencias = 14.750
+            shift_mid = format_shift_detail(conn, owner["store_id"], shift["id"])
+            self.assertEqual(shift_mid["expected_cash"], 115000)
+            self.assertEqual(shift_mid["transfer_sales_total"], 14750)
+
+            # Devolución parcial de 1 unidad en efectivo
+            sale_after_ret = create_partial_return(
+                conn,
+                owner,
+                sale["id"],
+                {
+                    "reason": "Envase golpeado",
+                    "refund_method": "efectivo",
+                    "items": [{"product_id": prod["id"], "quantity": 1}],
+                },
+            )
+            self.assertEqual(sale_after_ret["status"], "DEVOLUCION_PARCIAL")
+            self.assertEqual(len(sale_after_ret["returns"]), 1)
+
+            # No debe permitir devolver más de las 2 unidades restantes
+            with self.assertRaises(DomainError):
+                create_partial_return(
+                    conn,
+                    owner,
+                    sale["id"],
+                    {
+                        "reason": "Exceso",
+                        "refund_method": "efectivo",
+                        "items": [{"product_id": prod["id"], "quantity": 3}],
+                    },
+                )
+
+        with readonly_connection() as conn:
+            # Stock: 10 - 3 + 1 = 8
+            self.assertEqual(list_products(conn, owner)[0]["available_stock"], 8)
+            movs = list_inventory_movements(conn, owner, {"movement_type": "ENTRADA_DEVOLUCION"})
+            self.assertEqual(len(movs), 1)
+            self.assertEqual(movs[0]["quantity"], 1)
+            shift_after = format_shift_detail(conn, owner["store_id"], shift["id"])
+            self.assertGreater(shift_after["cash_refunds_total"], 0)
+
+    def test_13_numeric_hardening_store_profile_password_rotation_and_reviews(self):
+        with transaction() as conn:
+            setup = setup_initial_owner(
+                conn,
+                {
+                    "username": "dueno_hard",
+                    "full_name": "Dueño Seguro",
+                    "password": "Password123!",
+                },
+            )
+            owner = setup["user"]
+            old_token = setup["token"]
+
+            # Rechazar NaN / Infinity en precio y cantidades
+            with self.assertRaises(DomainError):
+                create_product(conn, owner, {"name": "Malo", "sale_price": float("nan")})
+            with self.assertRaises(DomainError):
+                create_product(conn, owner, {"name": "Infinito", "sale_price": float("inf")})
+
+            # Rechazar decimales en unidad discreta 'und', permitir en 'kg'
+            p_und = create_product(conn, owner, {"name": "Agua 600ml", "unit": "und", "sale_price": 2000})
+            with self.assertRaises(DomainError):
+                create_lot(conn, owner, {"product_id": p_und["id"], "lot_number": "L-UND-1", "quantity": 1.5, "unit_cost": 1000})
+
+            p_kg = create_product(conn, owner, {"name": "Queso Campesino", "unit": "kg", "sale_price": 18000})
+            lot_kg = create_lot(conn, owner, {"product_id": p_kg["id"], "lot_number": "L-KG-1", "quantity": 2.5, "unit_cost": 12000})
+            self.assertEqual(lot_kg["available_quantity"], 2.5)
+
+            # Actualizar perfil del negocio
+            updated_store = update_store_profile(
+                conn,
+                owner,
+                {
+                    "store_name": "Minimercado La 80",
+                    "nit": "901.234.567-8",
+                    "phone": "3105551234",
+                    "city": "Medellín",
+                    "address": "Cra 80 # 32-15",
+                    "neighborhood": "Laureles",
+                },
+            )
+            self.assertEqual(updated_store["city"], "Medellín")
+            self.assertEqual(updated_store["phone"], "3105551234")
+
+            # Reseñas privadas del negocio
+            rev = create_review(
+                conn,
+                owner,
+                {"rating": 5, "category": "Velocidad del POS", "comment": "Excelente fluidez en hora pico."},
+            )
+            self.assertEqual(rev["rating"], 5)
+            self.assertEqual(len(list_reviews(conn, owner)), 1)
+
+            # Cambiar contraseña revoca sesión anterior y entrega nuevo token válido
+            pwd_res = change_own_password(
+                conn,
+                owner,
+                {"current_password": "Password123!", "new_password": "NuevaClaveSegura456!"},
+            )
+            self.assertTrue(pwd_res["ok"])
+
+        with readonly_connection() as conn:
+            with self.assertRaises(AuthError):
+                get_authenticated_user(conn, old_token)
+            me = get_authenticated_user(conn, pwd_res["token"])
+            self.assertEqual(me["store"]["city"], "Medellín")
+
+    def test_14_http_security_static_allowlist_csrf_rate_limit_and_health(self):
+        import http.client
+        import json
+        import threading
+        from http.server import ThreadingHTTPServer
+        from backend.server import AUTH_RATE_LIMITER, KairoRequestHandler
+
+        AUTH_RATE_LIMITER.reset()
+        server = ThreadingHTTPServer(("127.0.0.1", 0), KairoRequestHandler)
+        port = server.server_address[1]
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+
+        def req(method, path, body=None, headers=None):
+            conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+            hdrs = dict(headers or {})
+            payload = None
+            if body is not None:
+                if isinstance(body, (dict, list)):
+                    payload = json.dumps(body).encode("utf-8")
+                    hdrs.setdefault("Content-Type", "application/json")
+                else:
+                    payload = body.encode("utf-8")
+            conn.request(method, path, body=payload, headers=hdrs)
+            resp = conn.getresponse()
+            raw = resp.read().decode("utf-8", errors="replace")
+            resp_headers = {k.lower(): v for k, v in resp.getheaders()}
+            conn.close()
+            return resp.status, resp_headers, raw
+
+        try:
+            # 1. Bloqueo estricto de archivos sensibles, traversal y listado de directorios
+            for blocked_path in (
+                "/backend/services.py",
+                "//backend/services.py",
+                "/./data/kairo_pos.sqlite3",
+                "/.git/config",
+                "/Dockerfile",
+                "/tests/test_backend_api.py",
+                "/data.json",
+                "/css/",
+            ):
+                status, _, _ = req("GET", blocked_path)
+                self.assertEqual(status, 403, f"Ruta {blocked_path} debía retornar 403 y retornó {status}")
+
+            head_status, _, _ = req("HEAD", "/backend/server.py")
+            self.assertEqual(head_status, 403)
+
+            # 2. Healthcheck mínimo sin fugas internas
+            h_status, h_hdrs, h_body = req("GET", "/api/health")
+            self.assertEqual(h_status, 200)
+            h_json = json.loads(h_body)
+            self.assertEqual(h_json["status"], "ok")
+            self.assertNotIn("db_path", h_json)
+            self.assertNotIn("counts", h_json)
+            self.assertIn("noindex", h_hdrs.get("x-robots-tag", ""))
+
+            # 3. Cabeceras de seguridad y noindex en /app/
+            app_status, app_hdrs, _ = req("GET", "/app/")
+            self.assertEqual(app_status, 200)
+            self.assertIn("noindex", app_hdrs.get("x-robots-tag", ""))
+            self.assertIn("default-src 'self'", app_hdrs.get("content-security-policy", ""))
+            self.assertEqual(app_hdrs.get("x-frame-options"), "DENY")
+
+            # 4. Protección CSRF por Origin y Content-Type inválido
+            csrf_status, _, _ = req(
+                "POST",
+                "/api/auth/login",
+                body={"username": "x", "password": "y"},
+                headers={"Origin": "https://evil.example"},
+            )
+            self.assertEqual(csrf_status, 403)
+
+            ct_status, _, _ = req(
+                "POST",
+                "/api/auth/login",
+                body="username=x",
+                headers={"Content-Type": "text/plain"},
+            )
+            self.assertEqual(ct_status, 415)
+
+            # 5. Setup + GET /api/cash-shifts sin escrituras bajo PRAGMA query_only + RBAC de tendero
+            setup_status, _, setup_raw = req(
+                "POST",
+                "/api/auth/setup",
+                body={"full_name": "Admin HTTP", "username": "admin_http", "password": "Password123!"},
+            )
+            self.assertEqual(setup_status, 201)
+            owner_token = json.loads(setup_raw)["token"]
+            owner_hdr = {"Authorization": f"Bearer {owner_token}"}
+
+            open_status, _, open_raw = req("POST", "/api/cash-shifts/open", body={"opening_cash": 20000}, headers=owner_hdr)
+            self.assertEqual(open_status, 201)
+            shift_id = json.loads(open_raw)["shift"]["id"]
+
+            # GET sobre turno abierto no debe lanzar error de escritura (query_only=ON)
+            get_shift_status, _, _ = req("GET", "/api/cash-shifts", headers=owner_hdr)
+            self.assertEqual(get_shift_status, 200)
+
+            close_status, _, _ = req("POST", f"/api/cash-shifts/{shift_id}/close", body={"counted_cash": 20000}, headers=owner_hdr)
+            self.assertEqual(close_status, 200)
+
+            # Crear tendero y verificar 403 al consultar cierre ajeno
+            req(
+                "POST",
+                "/api/users",
+                body={"full_name": "Cajero", "username": "cajero_http", "password": "Password123!", "role": "tendero"},
+                headers=owner_hdr,
+            )
+            login_t_status, _, login_t_raw = req(
+                "POST",
+                "/api/auth/login",
+                body={"username": "cajero_http", "password": "Password123!"},
+            )
+            self.assertEqual(login_t_status, 200)
+            tendero_token = json.loads(login_t_raw)["token"]
+            forbidden_shift_status, _, _ = req(
+                "GET",
+                f"/api/cash-shifts/{shift_id}",
+                headers={"Authorization": f"Bearer {tendero_token}"},
+            )
+            self.assertEqual(forbidden_shift_status, 403)
+
+            # 6. Rate limiting en autenticación retorna 429 con Retry-After
+            AUTH_RATE_LIMITER.reset()
+            os.environ["KAIRO_AUTH_RATE_LIMIT"] = "3"
+            try:
+                for _ in range(3):
+                    req("POST", "/api/auth/login", body={"username": "nobody", "password": "wrong"})
+                rl_status, rl_hdrs, _ = req("POST", "/api/auth/login", body={"username": "nobody", "password": "wrong"})
+                self.assertEqual(rl_status, 429)
+                self.assertTrue(rl_hdrs.get("retry-after"))
+            finally:
+                os.environ.pop("KAIRO_AUTH_RATE_LIMIT", None)
+                AUTH_RATE_LIMITER.reset()
+        finally:
+            server.shutdown()
+            server.server_close()
 
 
 if __name__ == "__main__":
