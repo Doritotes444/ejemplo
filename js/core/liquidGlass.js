@@ -1,16 +1,3 @@
-/**
- * js/core/liquidGlass.js — Motor Óptico Auténtico Liquid Glass (SVG SDF Displacement Refraction)
- *
- * Implementa refracción real basada en campo de distancia con signo (SDF) de caja redondeada:
- * - Capa 2: Mapa normal (R=nx, G=ny) generado proceduralmente en <canvas> con perfil de bisel convexo
- *   (ley de Snell aproximada h(t) = sqrt(1 - (1-t)^2)) e inyectado en filtros SVG <feImage> + <feDisplacementMap>
- *   en espacio sRGB (evitando sesgo de punto medio 128).
- * - Centro plano sin distorsión (R=128, G=128) para máxima nitidez de texto y controles.
- * - Borde biselado con refracción progresiva y dispersión cromática sutil en nivel Ultra.
- * - 5 niveles de calidad: ultra, high, balanced, low, reduced-motion.
- * - Respeta prefers-reduced-motion, prefers-reduced-transparency, ajuste manual y Page Visibility.
- */
-
 const SVG_CONTAINER_ID = 'kairo-liquid-glass-svg-defs'
 const UI_SETTINGS_KEY = 'kairo_ui_settings'
 
@@ -31,34 +18,36 @@ let rafScheduled = false
 let latestPointerX = 0.5
 let latestPointerY = 0.15
 let isPageHidden = false
+let dockObserver
+let lensObserver
+let observedDock
+let observedLens
 
-/**
- * Sintetiza un mapa de desplazamiento óptico (normal map SDF de lente convexa en los bordes)
- * codificado en PNG Data URI para SVG <feImage>.
- * Centro = (128, 128) => desplazamiento 0 (lectura 100% nítida).
- * Perímetro biselado => vector normal saliente modulado por curva convexa física.
- */
+// Aproximación óptica de un bisel convexo: centro plano y desplazamiento perimetral.
 export function buildSDFRefractionMapDataURL({
   size = 192,
-  cornerRadiusRatio = 0.18,
-  bezelWidthRatio = 0.16,
+  width = size,
+  height = size,
+  radius = Math.min(width, height) * 0.18,
+  bezel = Math.min(width, height) * 0.16,
   edgeStrength = 1.0,
 } = {}) {
   if (typeof document === 'undefined') return ''
   const canvas = document.createElement('canvas')
-  canvas.width = size
-  canvas.height = size
+  canvas.width = width
+  canvas.height = height
   const ctx = canvas.getContext('2d')
   if (!ctx) return ''
 
-  const imgData = ctx.createImageData(size, size)
+  const imgData = ctx.createImageData(width, height)
   const data = imgData.data
 
-  const half = size * 0.5
-  const r = size * cornerRadiusRatio
-  const bx = half - r
-  const by = half - r
-  const bezelPx = Math.max(4, size * bezelWidthRatio)
+  const halfWidth = width * 0.5
+  const halfHeight = height * 0.5
+  const r = Math.min(radius, halfWidth, halfHeight)
+  const bx = halfWidth - r
+  const by = halfHeight - r
+  const bezelPx = Math.max(4, bezel)
 
   // Función SDF de rectángulo redondeado centrado en (0, 0)
   function sdRoundedBox(px, py) {
@@ -69,12 +58,12 @@ export function buildSDFRefractionMapDataURL({
     return Math.hypot(ox, oy) + Math.min(Math.max(qx, qy), 0) - r
   }
 
-  for (let y = 0; y < size; y++) {
-    const py = y + 0.5 - half
-    for (let x = 0; x < size; x++) {
-      const px = x + 0.5 - half
+  for (let y = 0; y < height; y++) {
+    const py = y + 0.5 - halfHeight
+    for (let x = 0; x < width; x++) {
+      const px = x + 0.5 - halfWidth
       const d = sdRoundedBox(px, py)
-      const idx = (y * size + x) * 4
+      const idx = (y * width + x) * 4
 
       let nx = 0
       let ny = 0
@@ -92,7 +81,7 @@ export function buildSDFRefractionMapDataURL({
         const uy = gy / len
 
         // Curvatura convexa tipo lente de vidrio líquido (pendiente creciente hacia el borde)
-        const refractionCurve = Math.sin(t * Math.PI * 0.5) * (0.45 + 0.55 * t) * edgeStrength
+        const refractionCurve = Math.sin(t * Math.PI) * (0.35 + 0.65 * t) * edgeStrength
         nx = ux * refractionCurve
         ny = uy * refractionCurve
       }
@@ -122,20 +111,8 @@ function ensureOpticalSVGDefs() {
     return true
   }
 
-  const mapUltra = buildSDFRefractionMapDataURL({
-    size: 192,
-    cornerRadiusRatio: 0.17,
-    bezelWidthRatio: 0.17,
-    edgeStrength: 1.0,
-  })
-  const mapDock = buildSDFRefractionMapDataURL({
-    size: 192,
-    cornerRadiusRatio: 0.36,
-    bezelWidthRatio: 0.22,
-    edgeStrength: 1.0,
-  })
-
-  if (!mapUltra || !mapDock) return false
+  const map = buildSDFRefractionMapDataURL()
+  if (!map) return false
 
   const svgNS = 'http://www.w3.org/2000/svg'
   const svg = document.createElementNS(svgNS, 'svg')
@@ -146,44 +123,57 @@ function ensureOpticalSVGDefs() {
   svg.style.cssText =
     'position:fixed;left:-9999px;top:-9999px;width:0;height:0;pointer-events:none;overflow:hidden;'
 
-  svg.innerHTML = `
-    <defs>
-      <!-- Nivel ULTRA: Refracción SDF convexa + dispersión cromática sutil en el borde -->
-      <filter id="kairo-lg-refract-ultra" x="0%" y="0%" width="100%" height="100%" filterUnits="objectBoundingBox" color-interpolation-filters="sRGB">
-        <feImage href="${mapUltra}" x="0" y="0" width="100%" height="100%" preserveAspectRatio="none" result="sdfMap" />
-        <feDisplacementMap in="SourceGraphic" in2="sdfMap" scale="26" xChannelSelector="R" yChannelSelector="G" result="dispBase" />
-        <feDisplacementMap in="SourceGraphic" in2="sdfMap" scale="29" xChannelSelector="R" yChannelSelector="G" result="dispR" />
-        <feDisplacementMap in="SourceGraphic" in2="sdfMap" scale="23" xChannelSelector="R" yChannelSelector="G" result="dispB" />
-        <feColorMatrix in="dispR" type="matrix" values="1 0 0 0 0  0 0 0 0 0  0 0 0 0 0  0 0 0 1 0" result="redOnly" />
-        <feColorMatrix in="dispBase" type="matrix" values="0 0 0 0 0  0 1 0 0 0  0 0 0 0 0  0 0 0 1 0" result="greenOnly" />
-        <feColorMatrix in="dispB" type="matrix" values="0 0 0 0 0  0 0 0 0 0  0 0 1 0 0  0 0 0 1 0" result="blueOnly" />
-        <feBlend in="redOnly" in2="greenOnly" mode="screen" result="rgBlend" />
-        <feBlend in="rgBlend" in2="blueOnly" mode="screen" result="chromaticRefract" />
-      </filter>
-
-      <!-- Nivel HIGH: Refracción SDF limpia para barras y modales -->
-      <filter id="kairo-lg-refract-high" x="0%" y="0%" width="100%" height="100%" filterUnits="objectBoundingBox" color-interpolation-filters="sRGB">
-        <feImage href="${mapUltra}" x="0" y="0" width="100%" height="100%" preserveAspectRatio="none" result="sdfMap" />
-        <feDisplacementMap in="SourceGraphic" in2="sdfMap" scale="18" xChannelSelector="R" yChannelSelector="G" />
-      </filter>
-
-      <!-- Nivel BALANCED: Refracción ligera optimizada para móviles -->
-      <filter id="kairo-lg-refract-balanced" x="0%" y="0%" width="100%" height="100%" filterUnits="objectBoundingBox" color-interpolation-filters="sRGB">
-        <feImage href="${mapUltra}" x="0" y="0" width="100%" height="100%" preserveAspectRatio="none" result="sdfMap" />
-        <feDisplacementMap in="SourceGraphic" in2="sdfMap" scale="11" xChannelSelector="R" yChannelSelector="G" />
-      </filter>
-
-      <!-- Lente tipo cápsula para Dock flotante y Showcase óptico -->
-      <filter id="kairo-lg-refract-pill" x="0%" y="0%" width="100%" height="100%" filterUnits="objectBoundingBox" color-interpolation-filters="sRGB">
-        <feImage href="${mapDock}" x="0" y="0" width="100%" height="100%" preserveAspectRatio="none" result="sdfDock" />
-        <feDisplacementMap in="SourceGraphic" in2="sdfDock" scale="24" xChannelSelector="R" yChannelSelector="G" />
-      </filter>
-    </defs>
-  `
+  const filters = [
+    ['ultra', 24],
+    ['high', 19],
+    ['balanced', 14],
+    ['pill', 22],
+    ['lens', 24],
+  ]
+  svg.innerHTML = `<defs>${filters.map(([name, scale]) => `
+    <filter id="kairo-lg-refract-${name}" x="0%" y="0%" width="100%" height="100%" color-interpolation-filters="sRGB">
+      <feImage href="${map}" x="0" y="0" width="100%" height="100%" preserveAspectRatio="none" result="bezel" />
+      <feDisplacementMap in="SourceGraphic" in2="bezel" scale="${scale}" xChannelSelector="R" yChannelSelector="G" />
+    </filter>
+  `).join('')}</defs>`
 
   document.body.appendChild(svg)
   svgFiltersReady = true
   return true
+}
+
+function updateBezel(element, filterName) {
+  if (!element) return
+  const width = Math.round(element.clientWidth)
+  const height = Math.round(element.clientHeight)
+  const image = document.querySelector(`#kairo-lg-refract-${filterName} feImage`)
+  if (!image || !width || !height) return
+
+  const radius = parseFloat(getComputedStyle(element).borderTopLeftRadius)
+  const bezel = Math.min(12, height * 0.22)
+  const geometry = `${width}:${height}:${radius}`
+  if (image.dataset.geometry === geometry) return
+
+  image.setAttribute('href', buildSDFRefractionMapDataURL({ width, height, radius, bezel }))
+  image.dataset.geometry = geometry
+}
+
+function observeOpticalSurfaces() {
+  if (typeof ResizeObserver === 'undefined') return
+  const dock = document.querySelector('.liquid-glass-dock')
+  const lens = document.querySelector('.liquid-glass-showcase')
+  if (dock !== observedDock) {
+    dockObserver?.disconnect()
+    observedDock = dock
+    dockObserver = new ResizeObserver(() => updateBezel(observedDock, 'pill'))
+    if (dock) dockObserver.observe(dock)
+  }
+  if (lens !== observedLens) {
+    lensObserver?.disconnect()
+    observedLens = lens
+    lensObserver = new ResizeObserver(() => updateBezel(observedLens, 'lens'))
+    if (lens) lensObserver.observe(lens)
+  }
 }
 
 /**
@@ -289,6 +279,8 @@ function bindEnvironmentalListeners() {
     applyGlassTier()
   })
 
+  window.addEventListener('kairo:dom-updated', observeOpticalSurfaces)
+
   const mqMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)')
   mqMotion?.addEventListener?.('change', () => applyGlassTier())
 
@@ -321,4 +313,5 @@ export function initLiquidGlass() {
   }
   ensureOpticalSVGDefs()
   applyGlassTier()
+  observeOpticalSurfaces()
 }
