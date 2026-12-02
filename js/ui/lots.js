@@ -284,17 +284,17 @@ export function renderProductsViewHTML(st) {
         </label>
       </div>
 
-      <div class="stock-filter-bar" role="tablist" aria-label="Filtrar por estado de existencias">
-        <button type="button" class="filter-chip ${stockFilter === 'ALL' ? 'active' : ''}" data-prod-stock="ALL">
+      <div class="stock-filter-bar" role="group" aria-label="Filtrar por estado de existencias">
+        <button type="button" class="filter-chip ${stockFilter === 'ALL' ? 'active' : ''}" data-prod-stock="ALL" aria-pressed="${stockFilter === 'ALL'}">
           Todos (${allProducts.length})
         </button>
-        <button type="button" class="filter-chip ${stockFilter === 'LOW' ? 'active' : ''}" data-prod-stock="LOW">
+        <button type="button" class="filter-chip ${stockFilter === 'LOW' ? 'active' : ''}" data-prod-stock="LOW" aria-pressed="${stockFilter === 'LOW'}">
           Stock bajo (${lowStockCount})
         </button>
-        <button type="button" class="filter-chip ${stockFilter === 'OUT' ? 'active' : ''}" data-prod-stock="OUT">
+        <button type="button" class="filter-chip ${stockFilter === 'OUT' ? 'active' : ''}" data-prod-stock="OUT" aria-pressed="${stockFilter === 'OUT'}">
           Agotados (${outStockCount})
         </button>
-        <button type="button" class="filter-chip ${stockFilter === 'EXPIRING' ? 'active' : ''}" data-prod-stock="EXPIRING">
+        <button type="button" class="filter-chip ${stockFilter === 'EXPIRING' ? 'active' : ''}" data-prod-stock="EXPIRING" aria-pressed="${stockFilter === 'EXPIRING'}">
           Por vencer (${expiringCount})
         </button>
       </div>
@@ -1363,7 +1363,7 @@ export function renderLotsViewHTML(st) {
             .join('')}
         </select>
 
-        <div class="segmented-filter" role="tablist" aria-label="Filtrar lotes por estado">
+        <div class="segmented-filter" role="group" aria-label="Filtrar lotes por estado">
           ${[
             { id: 'ALL', label: 'Todos' },
             { id: 'DISPONIBLE', label: 'Disponibles' },
@@ -1377,6 +1377,7 @@ export function renderLotsViewHTML(st) {
                 type="button"
                 class="filter-chip ${statusFilter === tab.id ? 'active' : ''}"
                 data-lot-status="${tab.id}"
+                aria-pressed="${statusFilter === tab.id}"
               >
                 ${tab.label}
               </button>
@@ -1806,7 +1807,7 @@ export function renderInventoryViewHTML(st) {
           </button>
         </form>
       </div>
-      <div class="table-container">
+      <div class="table-container" tabindex="0" role="region" aria-label="Movimientos de inventario">
         <table class="data-table">
           <thead>
             <tr>
@@ -2083,7 +2084,7 @@ export function renderSalesViewHTML(st) {
         </div>
       </form>
 
-      <div class="table-container">
+      <div class="table-container" tabindex="0" role="region" aria-label="Historial de ventas">
         <table class="data-table">
           <thead>
             <tr>

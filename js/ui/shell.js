@@ -185,7 +185,7 @@ export function renderAppShell(root, { onAuthenticated, onLogout, refreshAll }) 
   const wasMenuOpen = Boolean(root.querySelector('#mobile-owner-drawer'))
   const wasNotificationsOpen = Boolean(root.querySelector('#notification-drawer'))
   const previousFocus = root.contains(document.activeElement) ? document.activeElement : null
-  const focusedRoute = previousFocus?.matches('nav [data-nav-route]:focus-visible')
+  const focusedRoute = previousFocus?.matches('nav [data-nav-route]')
     ? previousFocus.dataset.navRoute : null
   const focusedNavLabel = previousFocus?.closest('nav')?.getAttribute('aria-label')
   const previousIndicator = root.querySelector('.dock-selection:not([hidden])')?.getBoundingClientRect()
