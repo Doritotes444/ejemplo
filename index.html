@@ -123,8 +123,8 @@
         </a>
 
         <nav class="lp-nav-links" aria-label="Secciones principales">
-          <a href="#capacidades">Capacidades</a>
-          <a href="#optica-glass">Interfaz Óptica</a>
+          <a href="#capacidades">Funciones</a>
+          <a href="#optica-glass">Probar caja</a>
           <a href="#flujo">Cómo opera</a>
           <a href="#preguntas">Preguntas</a>
         </nav>
@@ -149,103 +149,64 @@
     </header>
 
     <main id="contenido-principal" tabindex="-1">
-      <!-- HERO COMERCIAL -->
-      <section class="lp-hero">
-        <div class="lp-container lp-hero-grid">
+      <section class="lp-hero lp-container" aria-labelledby="lp-hero-heading">
+        <div class="lp-hero-grid">
           <div class="lp-hero-copy">
             <span class="lp-eyebrow">Punto de venta para tiendas en Colombia</span>
-            <h1 class="lp-h1">
-              Caja, inventario y vencimientos en un solo lugar.
-            </h1>
-            <p class="lp-lead">
-              Cobra desde el celular o el computador, descuenta los lotes que vencen primero y cierra cada turno con su arqueo.
-            </p>
-
+            <h1 class="lp-h1" id="lp-hero-heading">Tu caja y tu inventario,<br class="lp-hero-break" /> al día.</h1>
+            <p class="lp-lead">Cobra desde el celular o el computador, vende primero los lotes próximos a vencer y cierra el turno con su arqueo.</p>
             <div class="lp-cta-row">
-              <a href="./app/#/pos" class="btn btn-primary btn-lg" id="lp-hero-cta">
-                Entrar a Kairo POS
-              </a>
-              <a href="#capacidades" class="btn btn-outline btn-lg">
-                Explorar módulos
-              </a>
+              <a href="./app/#/pos" class="btn btn-primary btn-lg" id="lp-hero-cta">Entrar a Kairo</a>
+              <a href="#optica-glass" class="btn btn-outline btn-lg">Probar la caja</a>
             </div>
-
-            <ul class="lp-trust-list" aria-label="Funciones de caja">
-              <li>Pesos colombianos (COP) y lectura EAN-13 con cámara o lector USB</li>
-              <li>Efectivo, Nequi, Bancolombia, Daviplata, Transferencia y Pago Mixto</li>
-              <li>Control de roles Dueño / Tendero con Kardex auditable</li>
-            </ul>
           </div>
 
-          <!-- Vitrina Interactiva de Producto + Prueba Óptica Real de Liquid Glass -->
-          <div class="lp-hero-stage" id="optica-glass" aria-label="Demostración visual del punto de venta Kairo con lente Liquid Glass">
+          <section class="lp-hero-stage" id="optica-glass" aria-labelledby="lp-demo-title">
             <div class="lp-pos-mockup">
-              <div class="lp-mockup-pattern" aria-hidden="true"></div>
               <div class="lp-mockup-header">
                 <div>
-                  <span class="lp-mock-tag">Mostrador Activo · Turno Mañana</span>
-                  <strong class="lp-mock-title">Minimarket Central · Caja #1</strong>
+                  <h2 class="lp-mock-title" id="lp-demo-title">Caja de muestra</h2>
+                  <p class="lp-mock-instruction">Toca un producto para agregarlo al ticket.</p>
                 </div>
-                <span class="status-badge badge-success mono">FEFO ACTIVO</span>
+                <button type="button" id="lp-demo-reset" class="btn btn-ghost btn-xs" disabled>Vaciar</button>
               </div>
-
               <div class="lp-mockup-items">
-                <div class="lp-mock-row">
-                  <div>
-                    <strong>Leche Entera Alquería 1.1L</strong>
-                    <span class="mono">EAN 7702129000110 · Lote L-NOV26 (vence en 4 días)</span>
-                  </div>
-                  <strong class="num">$5.200</strong>
-                </div>
-                <div class="lp-mock-row">
-                  <div>
-                    <strong>Arroz Diana Premium 1kg</strong>
-                    <span class="mono">SKU ARR-001 · 34 und disponibles</span>
-                  </div>
-                  <strong class="num">$4.600</strong>
-                </div>
-                <div class="lp-mock-row">
-                  <div>
-                    <strong>Café Sello Rojo 500g</strong>
-                    <span class="mono">SKU CAF-500 · 18 und disponibles</span>
-                  </div>
-                  <strong class="num">$16.800</strong>
-                </div>
-                <div class="lp-mock-row">
-                  <div>
-                    <strong>Queso Campesino (Granel)</strong>
-                    <span class="mono">SKU QUE-KG · 0.5 kg × $18.000/kg</span>
-                  </div>
-                  <strong class="num">$9.000</strong>
-                </div>
+                <button type="button" class="lp-mock-row" data-demo-price="5200">
+                  <span class="lp-product-mark lp-mark-milk" aria-hidden="true">LE</span>
+                  <span><strong>Leche entera</strong><small>1 L</small></span>
+                  <strong class="num">$5.200</strong><span class="lp-product-add" aria-hidden="true">+</span>
+                </button>
+                <button type="button" class="lp-mock-row" data-demo-price="4600">
+                  <span class="lp-product-mark lp-mark-rice" aria-hidden="true">AR</span>
+                  <span><strong>Arroz blanco</strong><small>1 kg</small></span>
+                  <strong class="num">$4.600</strong><span class="lp-product-add" aria-hidden="true">+</span>
+                </button>
+                <button type="button" class="lp-mock-row" data-demo-price="16800">
+                  <span class="lp-product-mark lp-mark-coffee" aria-hidden="true">CA</span>
+                  <span><strong>Café molido</strong><small>500 g</small></span>
+                  <strong class="num">$16.800</strong><span class="lp-product-add" aria-hidden="true">+</span>
+                </button>
               </div>
-
-              <!-- Cápsula Flotante Liquid Glass con Refracción SVG SDF real sobre el catálogo -->
               <div class="lp-glass-lens liquid-glass-showcase" id="lp-optical-lens">
                 <div class="lp-lens-inner">
-                  <div>
-                    <span class="lp-lens-kicker" id="lp-lens-mode-label">Liquid Glass · Refracción SVG SDF</span>
-                    <strong class="num lp-lens-total">3 ítems · $35.600</strong>
+                  <div role="status">
+                    <span class="lp-lens-kicker" id="lp-demo-count">Ticket vacío</span>
+                    <strong class="num lp-lens-total" id="lp-demo-total">$0</strong>
                   </div>
-                  <a href="./app/#/pos" class="btn btn-primary btn-xs">Cobrar →</a>
+                  <a href="./app/#/pos" class="btn btn-primary btn-xs">Abrir caja</a>
                 </div>
               </div>
             </div>
 
-            <!-- Controles interactivos para comparar Refracción Real vs Blur Plano vs Sólido -->
-            <div class="lp-optical-controls" role="group" aria-label="Comparador óptico Liquid Glass">
-              <span class="lp-optical-label">Comparar material flotante:</span>
-              <button type="button" class="btn btn-xs btn-primary" data-lens-mode="ultra" id="btn-lens-ultra">
-                Liquid Glass (SVG SDF)
-              </button>
-              <button type="button" class="btn btn-xs btn-outline" data-lens-mode="plain-blur" id="btn-lens-blur">
-                Blur Plano CSS
-              </button>
-              <button type="button" class="btn btn-xs btn-outline" data-lens-mode="solid" id="btn-lens-solid">
-                Sin Transparencia
-              </button>
-            </div>
-          </div>
+            <details class="lp-material" open>
+              <summary>Comparar acabados</summary>
+              <div class="lp-optical-controls" role="group" aria-label="Acabado del ticket">
+                <button type="button" class="btn btn-xs btn-primary" data-lens-mode="ultra" id="btn-lens-ultra" aria-pressed="true">Liquid Glass</button>
+                <button type="button" class="btn btn-xs btn-outline" data-lens-mode="plain-blur" id="btn-lens-blur" aria-pressed="false">Desenfoque</button>
+                <button type="button" class="btn btn-xs btn-outline" data-lens-mode="solid" id="btn-lens-solid" aria-pressed="false">Sólido</button>
+              </div>
+            </details>
+          </section>
         </div>
       </section>
 
@@ -253,16 +214,15 @@
       <section class="lp-section" id="capacidades">
         <div class="lp-container">
           <div class="lp-section-head">
-            <span class="lp-eyebrow">Operación real de extremo a extremo</span>
-            <h2 class="lp-h2">Diseñado para la velocidad del mostrador diario</h2>
+            <h2 class="lp-h2">Del mostrador al cierre de turno</h2>
             <p class="lp-section-sub">
-              Cada módulo está conectado sobre un único inventario persistente: sin datos decorativos ni pasos innecesarios.
+              Las ventas, los lotes y el arqueo comparten el mismo inventario.
             </p>
           </div>
 
           <div class="lp-feature-grid">
             <article class="lp-card">
-              <span class="lp-card-num mono">01</span>
+
               <h3>POS ágil en celular y computador</h3>
               <p>
                 Agrega artículos con un toque, busca sin preocuparte por tildes, acepta cantidades a granel (kg, lb, lt, gr), aplica descuentos o IVA opcional y cobra en segundos con atajos <kbd>/</kbd> y <kbd>F2</kbd>.
@@ -270,7 +230,7 @@
             </article>
 
             <article class="lp-card">
-              <span class="lp-card-num mono">02</span>
+
               <h3>Lotes FEFO/FIFO y alertas reales</h3>
               <p>
                 Descuenta automáticamente el lote más próximo a vencer, bloquea lotes expirados para evitar despachos vencidos y muestra alertas de stock mínimo o vencimiento a 7 días.
@@ -278,7 +238,7 @@
             </article>
 
             <article class="lp-card">
-              <span class="lp-card-num mono">03</span>
+
               <h3>Escáner con cámara o lector USB</h3>
               <p>
                 Lee códigos EAN-13 desde la cámara trasera del teléfono o recibe ráfagas automáticas de lectores físicos USB/Bluetooth directamente en caja.
@@ -286,7 +246,7 @@
             </article>
 
             <article class="lp-card">
-              <span class="lp-card-num mono">04</span>
+
               <h3>Pagos colombianos con total honestidad</h3>
               <p>
                 Registra Efectivo con calculadora de cambio/faltante, Nequi, Bancolombia, Daviplata, Transferencia y Pago Mixto. Adjunta foto o referencia como evidencia pendiente de conciliación sin inventar validaciones bancarias.
@@ -294,7 +254,7 @@
             </article>
 
             <article class="lp-card">
-              <span class="lp-card-num mono">05</span>
+
               <h3>Turnos de caja, egresos y devoluciones</h3>
               <p>
                 Abre turno con base inicial, registra egresos menores del cajón, ejecuta devoluciones parciales o anulaciones atómicas con reingreso al lote original y cierra con arqueo exacto.
@@ -302,7 +262,7 @@
             </article>
 
             <article class="lp-card">
-              <span class="lp-card-num mono">06</span>
+
               <h3>Impresión térmica 58 mm / 80 mm y WhatsApp</h3>
               <p>
                 Imprime comprobantes nítidos ajustados a papel térmico de 58 mm u 80 mm, identifica reimpresiones automáticamente o comparte el resumen editable por WhatsApp.

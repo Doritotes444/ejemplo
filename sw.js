@@ -4,7 +4,7 @@
  * - Las peticiones transaccionales /api/* van estrictamente a red (Network-Only).
  */
 
-const CACHE_NAME = 'kairo-pos-shell-v12'
+const CACHE_NAME = 'kairo-pos-shell-v13'
 
 // Precache ligero del shell crítico para disponibilidad offline inmediata
 const CORE_SHELL_ASSETS = [
