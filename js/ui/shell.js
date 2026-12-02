@@ -22,7 +22,7 @@ import {
 } from '../core/localStore.js'
 import { formatCOP } from '../utils/money.js'
 import { escapeHTML } from '../utils/sanitize.js'
-import { BRAND_LOGO_SVG, BRAND_MARK_SVG, icon } from './icons.js'
+import { BRAND_WORDMARK, BRAND_MARK_SVG, icon } from './icons.js'
 import { closeDialog } from './dialog.js'
 import { renderAuthScreen } from './login.js'
 import {
@@ -73,7 +73,7 @@ function renderOwnerQuickMetricsStrip(st) {
         <div class="owner-stat-item">
           <span class="owner-stat-label">Hoy</span>
           <strong class="owner-stat-val num">${formatCOP(metrics.today_sales_total)}</strong>
-          <span class="status-badge badge-neutral">${metrics.today_sales_count} ${metrics.today_sales_count === 1 ? 'venta' : 'ventas'}</span>
+          <span class="owner-sale-count num">${metrics.today_sales_count} ${metrics.today_sales_count === 1 ? 'venta' : 'ventas'}</span>
         </div>
 
         <span class="owner-stat-sep hide-on-sm" aria-hidden="true"></span>
@@ -132,7 +132,7 @@ export function renderAppShell(root, { onAuthenticated, onLogout, refreshAll }) 
   if (st.booting) {
     root.innerHTML = `
       <div class="boot-screen">
-        <div class="boot-brand">${BRAND_LOGO_SVG}</div>
+        <div class="boot-brand">${BRAND_WORDMARK}</div>
         <span class="boot-status">Inicializando Kairo POS...</span>
       </div>
     `
@@ -182,6 +182,8 @@ export function renderAppShell(root, { onAuthenticated, onLogout, refreshAll }) 
   const navItems = owner ? OWNER_NAV_ITEMS : TENDERO_NAV_ITEMS
   const activeNavMeta = navItems.find((item) => item.id === activeRoute) || navItems[0]
 
+  const previousIndicator = root.querySelector('.dock-selection:not([hidden])')?.getBoundingClientRect()
+
   root.innerHTML = `
     <a href="#main-content" class="skip-link">Saltar al contenido principal</a>
     <div class="app-frame ${owner ? 'layout-owner-pc' : 'layout-tendero-mobile'}">
@@ -189,7 +191,7 @@ export function renderAppShell(root, { onAuthenticated, onLogout, refreshAll }) 
       <aside class="app-sidebar" aria-label="Menú lateral de navegación">
         <div class="sidebar-top">
           <a href="#/pos" class="sidebar-brand" aria-label="Kairo Inicio">
-            ${BRAND_LOGO_SVG}
+            ${BRAND_WORDMARK}
           </a>
           <div class="sidebar-store-chip">
             <strong>${escapeHTML(store?.store_name || 'Mi Negocio')}</strong>
@@ -465,7 +467,7 @@ export function renderAppShell(root, { onAuthenticated, onLogout, refreshAll }) 
         }
 
         ${owner ? renderInteractiveTourHTML(st) : ''}
-        ${owner ? renderOwnerQuickMetricsStrip(st) : ''}
+        ${owner && activeRoute === 'pos' ? renderOwnerQuickMetricsStrip(st) : ''}
 
         <!-- Slot persistente para errores críticos (separado de toasts informativos) -->
         ${
@@ -521,13 +523,14 @@ export function renderAppShell(root, { onAuthenticated, onLogout, refreshAll }) 
             : ''
         }
 
-        <main class="app-main" id="main-content" tabindex="-1">
+        <main class="app-main" id="main-content" data-view="${escapeHTML(activeRoute)}" tabindex="-1">
           ${viewContentHTML}
         </main>
       </div>
 
       <!-- Dock Inferior Flotante con Liquid Glass Óptico para Celular (4/5 ranuras ergonómicas, sin Salir accidental) -->
-      <nav class="app-bottom-nav liquid-glass-dock" aria-label="Navegación móvil para el pulgar">
+      <nav class="app-bottom-nav liquid-glass-dock" aria-label="Navegación móvil">
+        <span class="dock-selection" aria-hidden="true" hidden></span>
         <button
           type="button"
           class="bottom-nav-btn ${activeRoute === 'pos' && !st.mobileTicketOpen ? 'active' : ''}"
@@ -610,6 +613,22 @@ export function renderAppShell(root, { onAuthenticated, onLogout, refreshAll }) 
       </nav>
     </div>
   `
+
+  const dock = root.querySelector('.app-bottom-nav')
+  const selection = dock.querySelector('.dock-selection')
+  const selectedButton = dock.querySelector('.bottom-nav-btn.active')
+  if (selectedButton) {
+    selection.hidden = false
+    selection.style.setProperty('grid-column', [...dock.querySelectorAll('button')].indexOf(selectedButton) + 1)
+    const target = selection.getBoundingClientRect()
+    if (previousIndicator?.width && target.width && previousIndicator.x !== target.x &&
+        !matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      selection.animate([
+        { transform: `translateX(${previousIndicator.x - target.x}px)` },
+        { transform: 'translateX(0)' },
+      ], { duration: 280, easing: 'cubic-bezier(0.22, 1, 0.36, 1)' })
+    }
+  }
 
   root.querySelectorAll('[data-nav-route]').forEach((btn) => {
     btn.addEventListener('click', () => {

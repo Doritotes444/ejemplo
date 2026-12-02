@@ -7,7 +7,7 @@ import {
 } from '../core/session.js'
 import { getTheme, toggleTheme } from '../core/theme.js'
 import { escapeHTML } from '../utils/sanitize.js'
-import { BRAND_LOGO_SVG, GOOGLE_ICON_SVG, icon } from './icons.js'
+import { BRAND_WORDMARK, GOOGLE_ICON_SVG, icon } from './icons.js'
 import { openDialog, closeDialog } from './dialog.js'
 
 const GOOGLE_DRAFT_KEY_PREFIX = 'kairo_google_reg_draft_'
@@ -350,7 +350,7 @@ export function renderAuthScreen(container, onAuthenticated) {
     <div class="auth-layout">
       <header class="auth-topbar liquid-glass-bar">
         <a href="../?stay=1" class="brand-lockup" title="Volver al sitio principal de Kairo">
-          ${BRAND_LOGO_SVG}
+          ${BRAND_WORDMARK}
         </a>
         <div class="header-right">
           <a href="../?stay=1" class="btn btn-ghost btn-sm">Inicio Kairo</a>
@@ -366,11 +366,15 @@ export function renderAuthScreen(container, onAuthenticated) {
         </div>
       </header>
 
-      <main class="auth-main">
+      <main class="auth-main ${isSetup ? 'auth-main-setup' : 'auth-main-login'}">
+        <aside class="auth-identity" aria-label="Kairo">
+          ${BRAND_WORDMARK}
+          <p>Punto de venta<br />e inventario</p>
+        </aside>
         <section class="auth-card ${isSetup ? 'auth-card-wide' : ''}" aria-labelledby="auth-heading">
           <div class="auth-card-header">
-            <span class="status-tag">${isSetup ? 'Configuración Inicial · Kairo POS' : escapeHTML(store?.store_name || 'Acceso Operativo')}</span>
-            <h1 id="auth-heading">${isSetup ? 'Configurar tu Negocio' : 'Iniciar Sesión en Kairo'}</h1>
+            ${!isSetup && store?.store_name ? `<p class="auth-store">${escapeHTML(store.store_name)}</p>` : ''}
+            <h1 id="auth-heading">${isSetup ? 'Configura tu negocio' : 'Iniciar sesión'}</h1>
             <p class="auth-description">
               ${
                 isSetup

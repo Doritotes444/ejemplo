@@ -45,7 +45,7 @@ export function initRouter(onRouteChange) {
       showToast('error', 'Acceso restringido: redirigido al Punto de Venta.')
       return
     }
-    setState({ route: requested })
+    if (st.route !== requested) setState({ route: requested })
     if (typeof onRouteChange === 'function') {
       onRouteChange(requested)
     }

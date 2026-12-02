@@ -3,15 +3,7 @@
  * Sin dependencias externas, sin emojis. Trazo preciso de 1.75px.
  */
 
-export const BRAND_LOGO_SVG = `
-<svg class="brand-logo-svg" width="118" height="28" viewBox="0 0 132 32" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
-  <rect width="32" height="32" rx="6" fill="var(--brand-mark-bg)"/>
-  <rect x="0.75" y="0.75" width="30.5" height="30.5" rx="5.25" stroke="var(--brand-mark-border)" stroke-width="1"/>
-  <path d="M9 8V24M9 16L17.5 8M13.5 12L20.5 24" stroke="var(--brand-mark-fg)" stroke-width="2.2" stroke-linecap="square" stroke-linejoin="miter"/>
-  <rect x="21.5" y="8" width="2.5" height="6" fill="var(--accent)"/>
-  <text x="41" y="21.5" fill="currentColor" font-family="var(--font-sans)" font-size="16" font-weight="700" letter-spacing="0.09em">KAIRO</text>
-</svg>
-`
+export const BRAND_WORDMARK = '<span class="kairo-wordmark">kairo</span>'
 
 export const BRAND_MARK_SVG = `
 <svg class="brand-mark-svg" width="28" height="28" viewBox="0 0 32 32" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">

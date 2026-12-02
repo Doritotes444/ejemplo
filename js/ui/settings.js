@@ -49,8 +49,8 @@ export function renderSettingsViewHTML(st) {
     <section class="admin-section">
       <header class="section-header-bar">
         <div>
-          <span class="status-tag">Configuración Comercial y Visual</span>
-          <h1 class="page-title">Ajustes del Negocio y Sistema</h1>
+
+          <h1 class="page-title">Ajustes</h1>
           <p class="page-subtitle">Personaliza los datos de tus comprobantes, cuentas de cobro colombianas, calidad óptica Liquid Glass y hardware POS.</p>
         </div>
       </header>
@@ -58,7 +58,7 @@ export function renderSettingsViewHTML(st) {
       <div class="settings-grid">
         <!-- 1. Datos del Establecimiento -->
         <div class="settings-card">
-          <h2 class="subsection-title">Datos del Establecimiento (Comprobantes)</h2>
+          <h2 class="subsection-title">Datos para comprobantes</h2>
           <form id="form-store-profile" class="form-stack">
             <div class="form-row-2">
               <div class="form-field">

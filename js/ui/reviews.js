@@ -69,8 +69,8 @@ export function renderReviewsViewHTML(st) {
     <section class="admin-section">
       <header class="section-header-bar">
         <div>
-          <span class="status-tag">Bitácora Interna · Acceso Privado Autenticado</span>
-          <h1 class="page-title">Muro de Reseñas de Kairo</h1>
+
+          <h1 class="page-title">Reseñas del equipo</h1>
           <p class="page-subtitle">Espacio interno del equipo para evaluar velocidad en caja, escáner e inventario.${st.backendConnected ? ' Guardado en la base de datos del negocio.' : ''}</p>
         </div>
         <div class="reviews-score-pill">
@@ -84,7 +84,7 @@ export function renderReviewsViewHTML(st) {
 
       <div class="reviews-layout-grid">
         <aside class="review-composer-card">
-          <h2 class="subsection-title">Publicar Comentario Operativo</h2>
+          <h2 class="subsection-title">Nueva reseña</h2>
           <p class="page-subtitle">Registra mejoras o feedback real del punto de venta.</p>
 
           <form id="form-private-review" class="form-stack">
@@ -139,7 +139,7 @@ export function renderReviewsViewHTML(st) {
         </aside>
 
         <div class="reviews-wall-column">
-          <h2 class="subsection-title">Comentarios Registrados</h2>
+          <h2 class="subsection-title">Comentarios</h2>
           <div id="reviews-wall-grid" class="reviews-wall-grid">
             ${wallCardsHTML}
           </div>

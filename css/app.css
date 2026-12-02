@@ -3097,7 +3097,6 @@ select[aria-invalid="true"] {
   inset: 0;
   z-index: 80;
   background-color: rgba(0, 0, 0, 0.55);
-  backdrop-filter: blur(2px);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -4157,3 +4156,340 @@ select[aria-invalid="true"] {
 
 
 
+
+/* Kairo · Superficies de trabajo */
+.auth-main {
+  display: grid;
+  grid-template-columns: minmax(210px, 0.78fr) minmax(0, 1fr);
+  align-items: stretch;
+  width: min(100%, 1020px);
+  margin: auto;
+  padding: clamp(18px, 4vw, 54px);
+}
+
+.auth-main-login {
+  max-width: 840px;
+}
+
+.auth-main-setup {
+  grid-template-columns: minmax(190px, 0.58fr) minmax(0, 1fr);
+}
+
+.auth-identity {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 30px;
+  padding: clamp(24px, 4vw, 44px);
+  background: #d9c8ec;
+  color: #362444;
+  border-radius: 18px 0 0 18px;
+}
+
+.auth-identity .kairo-wordmark {
+  color: inherit;
+  font-size: clamp(46px, 6vw, 76px);
+}
+
+.auth-identity p {
+  font-size: clamp(17px, 2.2vw, 25px);
+  line-height: 1.15;
+  font-weight: 600;
+  letter-spacing: -0.035em;
+}
+
+.auth-card {
+  max-width: none;
+  align-self: stretch;
+  border-radius: 0 18px 18px 0;
+  padding: clamp(20px, 4vw, 38px);
+  box-shadow: none;
+}
+
+.auth-card-header h1 {
+  font-size: clamp(24px, 3vw, 32px);
+  line-height: 1.14;
+}
+
+.auth-store {
+  color: var(--accent-text);
+  font-weight: 600;
+  margin-bottom: 6px;
+}
+
+.app-sidebar {
+  background: var(--bg-elevated);
+  width: 210px;
+  padding: 22px 12px 12px;
+}
+
+.sidebar-brand {
+  padding: 0 10px 6px;
+}
+
+.sidebar-store-chip {
+  background: none;
+  border: 0;
+  border-bottom: 1px solid var(--border-default);
+  border-radius: 0;
+  padding-bottom: 14px;
+}
+
+.sidebar-nav-item {
+  height: 40px;
+}
+
+.sidebar-nav-item.active {
+  background: var(--accent-subtle);
+  color: var(--accent-text);
+}
+
+.owner-metrics-banner {
+  background: var(--bg-surface);
+}
+
+.owner-sale-count {
+  color: var(--text-muted);
+  font-size: var(--text-xs);
+}
+
+.pos-catalog-panel {
+  background: var(--bg-canvas);
+}
+
+.pos-product-tile {
+  box-shadow: none;
+  border-color: var(--border-default);
+}
+
+.tile-price, .cart-line-subtotal, .summary-row, .metric-val, .owner-stat-val,
+.qty-input, .change-box, .bottom-nav-thumb-pay, .receipt-sheet, .data-table {
+  font-variant-numeric: tabular-nums;
+}
+
+.ticket-summary {
+  border-top: 1px solid var(--border-default);
+}
+
+.summary-row.total {
+  font-size: 18px;
+  color: var(--accent-text);
+}
+
+.payment-Segmented {
+  padding: 3px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-subtle);
+}
+
+.segment-btn:not(.active) {
+  border-color: transparent;
+  background: transparent;
+}
+
+.admin-section {
+  padding-inline: clamp(14px, 3vw, 40px);
+}
+
+.section-header-bar {
+  align-items: center;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--border-default);
+}
+
+.page-title {
+  font-size: clamp(23px, 2.4vw, 30px);
+  line-height: 1.14;
+}
+
+.filter-toolbar {
+  padding-inline: 0;
+  border: 0;
+  background: none;
+  box-shadow: none;
+}
+
+.table-container {
+  box-shadow: none;
+}
+
+[data-view="products"] .data-table td:first-child,
+[data-view="users"] .data-table td:first-child {
+  font-weight: 600;
+}
+
+[data-view="inventory"] .stock-alert-card {
+  border-width: 0 0 0 3px;
+  box-shadow: none;
+}
+
+[data-view="lots"] .metrics-strip,
+[data-view="inventory"] .metrics-strip,
+[data-view="sales"] .metrics-strip {
+  gap: 0;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-md);
+  overflow: hidden;
+}
+
+.metrics-strip .metric-card {
+  border: 0;
+  border-radius: 0;
+  border-inline-start: 1px solid var(--border-subtle);
+  border-block-end: 1px solid var(--border-subtle);
+}
+
+[data-view="sales"] .metrics-strip {
+  background: var(--bg-elevated);
+}
+
+[data-view="sales"] .metric-card {
+  background: transparent;
+}
+
+[data-view="sales"] .metric-card:first-child .metric-val {
+  color: var(--accent-text);
+}
+
+.settings-card {
+  box-shadow: none;
+}
+
+.settings-toggle-row {
+  padding-inline: 0;
+  background: transparent;
+  border-bottom: 1px solid var(--border-subtle);
+  border-radius: 0;
+}
+
+.review-composer-card,
+.review-wall-card,
+.reviews-score-pill {
+  box-shadow: none;
+}
+
+.review-wall-card {
+  border-radius: 0;
+  border-width: 0 0 1px;
+  background: transparent;
+}
+
+.notification-drawer-body {
+  gap: 0;
+}
+
+.notif-card,
+.notif-card.is-unread {
+  border-radius: 0;
+  border-width: 0 0 1px 2px;
+}
+
+.notif-card.is-read {
+  border-inline-start-color: transparent;
+}
+
+.tour-dialog-box {
+  border-width: 0 0 0 2px;
+  border-radius: 0;
+  background: transparent;
+}
+
+.dialog-header {
+  background: var(--bg-elevated);
+}
+
+.dock-selection {
+  pointer-events: none;
+}
+
+@media (max-width: 900px) {
+  .app-bottom-nav.liquid-glass-dock {
+    left: max(10px, env(safe-area-inset-left), calc((100% - 580px) / 2));
+    right: max(10px, env(safe-area-inset-right), calc((100% - 580px) / 2));
+    display: grid;
+    grid-auto-flow: column;
+    grid-auto-columns: minmax(0, 1fr);
+    grid-template-rows: 1fr;
+    gap: 3px;
+    padding: 5px 6px;
+    border-radius: 23px;
+  }
+
+  .app-bottom-nav:has(#btn-bottom-more-menu) {
+    grid-template-columns: 1fr 1fr 1.42fr 1fr 1fr;
+  }
+
+  .app-bottom-nav:not(:has(#btn-bottom-more-menu)) {
+    grid-template-columns: 1fr 1fr 1.6fr 1fr;
+  }
+
+  .app-bottom-nav button {
+    position: relative;
+    grid-row: 1;
+    min-width: 0;
+    width: 100%;
+    min-height: 44px;
+    border-radius: 16px;
+    touch-action: manipulation;
+    transition: transform 180ms var(--ease-spring);
+  }
+
+  .app-bottom-nav button:active {
+    transform: scale(0.91);
+    transition-duration: 90ms;
+  }
+
+  .bottom-nav-thumb-pay {
+    flex-direction: column;
+    gap: 2px;
+    padding: 0 2px;
+    font-size: 10px;
+  }
+
+  .bottom-nav-thumb-pay span {
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .dock-selection {
+    grid-row: 1;
+    align-self: stretch;
+    margin: 2px;
+    border-radius: 16px;
+    background: var(--accent-subtle);
+    box-shadow: inset 0 0 0 1px var(--lg-rim);
+  }
+
+  .metrics-strip {
+    grid-template-columns: repeat(auto-fit, minmax(min(140px, 100%), 1fr));
+  }
+}
+
+@media (max-width: 600px) {
+  .auth-main,
+  .auth-main-setup {
+    grid-template-columns: minmax(0, 1fr);
+    width: min(100%, 480px);
+    align-content: start;
+  }
+
+  .auth-identity {
+    flex-direction: row;
+    align-items: center;
+    padding: 18px 20px;
+    border-radius: 14px 14px 0 0;
+    gap: 12px;
+  }
+
+  .auth-card {
+    border-radius: 0 0 14px 14px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .app-bottom-nav button {
+    transition: none;
+  }
+}
