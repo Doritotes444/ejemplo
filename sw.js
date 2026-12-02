@@ -14,6 +14,7 @@ const CORE_SHELL_ASSETS = [
   './manifest.webmanifest',
   './assets/icons/favicon.svg',
   './assets/icons/icon-192.png',
+  './assets/vendor/html5-qrcode-2.3.8.min.js',
   './assets/fonts/dm-sans.woff2',
   './assets/fonts/dynapuff.woff2',
   './css/theme.css',
