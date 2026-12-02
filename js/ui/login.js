@@ -496,12 +496,12 @@ export function renderAuthScreen(container, onAuthenticated) {
               <form id="login-form" class="form-stack" autocomplete="on">
                 <div class="form-field">
                   <label for="login-username">Usuario</label>
-                  <input id="login-username" name="username" type="text" required placeholder="Ingresa tu usuario" autofocus />
+                  <input id="login-username" autocomplete="username" name="username" type="text" required placeholder="Ingresa tu usuario" autofocus />
                 </div>
 
                 <div class="form-field">
                   <label for="login-password">Contraseña</label>
-                  <input id="login-password" name="password" type="password" required placeholder="••••••••" />
+                  <input id="login-password" autocomplete="current-password" name="password" type="password" required placeholder="••••••••" />
                 </div>
 
                 <div id="auth-error" class="alert-error" role="alert" hidden></div>

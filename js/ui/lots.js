@@ -177,10 +177,6 @@ export function renderProductsViewHTML(st) {
 
             return `
               <tr class="${!p.is_active ? 'row-inactive' : ''}">
-                <td class="mono cell-nowrap">
-                  <strong>${escapeHTML(p.sku)}</strong>
-                  ${p.barcode ? `<div class="cell-sub">${escapeHTML(p.barcode)}</div>` : '<div class="cell-sub">Sin EAN</div>'}
-                </td>
                 <td>
                   <div class="table-prod-cell">
                     <img
@@ -196,6 +192,10 @@ export function renderProductsViewHTML(st) {
                       ${p.description ? `<div class="cell-sub cell-truncate" title="${escapeHTML(p.description)}">${escapeHTML(p.description)}</div>` : ''}
                     </div>
                   </div>
+                </td>
+                <td class="mono cell-nowrap">
+                  <strong>${escapeHTML(p.sku)}</strong>
+                  ${p.barcode ? `<div class="cell-sub">${escapeHTML(p.barcode)}</div>` : '<div class="cell-sub">Sin EAN</div>'}
                 </td>
                 <td class="cell-nowrap">${escapeHTML(p.category_name || 'Sin categoría')}</td>
                 <td class="num cell-nowrap">
@@ -303,8 +303,8 @@ export function renderProductsViewHTML(st) {
         <table class="data-table">
           <thead>
             <tr>
-              <th>SKU / Código</th>
               <th>Producto</th>
+              <th>SKU / Código</th>
               <th>Categoría</th>
               <th class="num">Precio / Costo</th>
               <th>Existencia Vigente</th>

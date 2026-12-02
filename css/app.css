@@ -1775,24 +1775,27 @@
 }
 
 .blank-store-cta {
-  padding: 40px 24px;
-  max-width: 480px;
-  margin: 28px auto;
-  border: 1px dashed var(--border-strong);
+  padding: clamp(20px, 4vw, 40px);
+  margin: 18px 0;
+  border-inline-start: 4px solid var(--accent);
   border-radius: var(--radius-md);
   background-color: var(--bg-surface);
+  text-align: start;
+}
+
+.blank-store-cta .empty-title {
+  font-size: clamp(20px, 2.2vw, 26px);
+  line-height: 1.2;
+}
+
+.blank-store-cta .empty-subtitle {
+  margin-bottom: 14px;
 }
 
 .blank-store-icon {
-  width: 52px;
-  height: 52px;
-  border-radius: 50%;
-  background-color: var(--accent-subtle);
   color: var(--accent-text);
   display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  margin-bottom: 12px;
+  margin-bottom: 10px;
 }
 
 /* ============================================================================
@@ -4556,5 +4559,15 @@ select[aria-invalid="true"] {
 
   [data-view="inventory"] .metric-card {
     padding: 12px 8px;
+  }
+}
+
+@media (max-width: 600px) {
+  [data-view="products"] .filter-toolbar .search-field-wrapper {
+    flex-basis: 100%;
+  }
+
+  [data-view="products"] .filter-toolbar .select-compact {
+    min-width: min(150px, 100%);
   }
 }

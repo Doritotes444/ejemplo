@@ -140,11 +140,11 @@ export function renderPOSCatalogContentHTML(allFiltered, st, ui) {
       ? `
         <div class="empty-state blank-store-cta">
           <div class="blank-store-icon">${icon('products', 28)}</div>
-          <h3 class="empty-title">Tu tienda está lista y en blanco</h3>
-          <p class="empty-subtitle">Registra tu primer producto real con lote inicial para comenzar a vender desde el POS en segundos.</p>
+          <h3 class="empty-title">Tu tienda está lista para empezar</h3>
+          <p class="empty-subtitle">Crea un producto con existencias iniciales para empezar a cobrar.</p>
           <button type="button" class="btn btn-primary btn-lg" id="btn-empty-pos-create-first">
             ${icon('plus', 16)}
-            <span>Crear Mi Primer Producto</span>
+            <span>Crear primer producto</span>
           </button>
         </div>
       `

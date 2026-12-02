@@ -128,16 +128,9 @@ export function buildAestheticFallbackSVG(name = 'Producto', sku = 'POS', colorI
       .toUpperCase() || 'PR'
   const cleanSku = String(sku || 'ITEM').slice(0, 10).toUpperCase()
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="160" height="160" viewBox="0 0 160 160">
-    <defs>
-      <linearGradient id="g" x1="0" y1="0" x2="1" y2="1">
-        <stop offset="0%" stop-color="${palette.bg}"/>
-        <stop offset="100%" stop-color="#0f172a"/>
-      </linearGradient>
-    </defs>
-    <rect width="160" height="160" rx="14" fill="url(#g)"/>
-    <circle cx="80" cy="66" r="28" fill="rgba(255,255,255,0.08)" stroke="${palette.accent}" stroke-opacity="0.55" stroke-width="1.5"/>
-    <text x="80" y="74" text-anchor="middle" fill="${palette.accent}" font-family="system-ui,sans-serif" font-size="22" font-weight="700">${initials.replace(/[<>&"']/g, '')}</text>
-    <text x="80" y="124" text-anchor="middle" fill="#cbd5e1" font-family="monospace" font-size="12" font-weight="600">${cleanSku.replace(/[<>&"']/g, '')}</text>
+    <rect width="160" height="160" rx="14" fill="${palette.bg}"/>
+    <text x="80" y="82" text-anchor="middle" fill="${palette.accent}" font-family="sans-serif" font-size="48" font-weight="700">${initials.replace(/[<>&"']/g, '')}</text>
+    <text x="80" y="120" text-anchor="middle" fill="#f8f2fb" font-family="sans-serif" font-size="16">${cleanSku.replace(/[<>&"']/g, '')}</text>
   </svg>`
   return `data:image/svg+xml;utf8,${encodeURIComponent(svg)}`
 }
