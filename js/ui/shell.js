@@ -185,6 +185,9 @@ export function renderAppShell(root, { onAuthenticated, onLogout, refreshAll }) 
   const wasMenuOpen = Boolean(root.querySelector('#mobile-owner-drawer'))
   const wasNotificationsOpen = Boolean(root.querySelector('#notification-drawer'))
   const previousFocus = root.contains(document.activeElement) ? document.activeElement : null
+  const focusedRoute = previousFocus?.matches('nav [data-nav-route]:focus-visible')
+    ? previousFocus.dataset.navRoute : null
+  const focusedNavLabel = previousFocus?.closest('nav')?.getAttribute('aria-label')
   const previousIndicator = root.querySelector('.dock-selection:not([hidden])')?.getBoundingClientRect()
 
   root.innerHTML = `
@@ -635,20 +638,9 @@ export function renderAppShell(root, { onAuthenticated, onLogout, refreshAll }) 
   }
 
   root.querySelectorAll('[data-nav-route]').forEach((btn) => {
-    btn.addEventListener('click', (event) => {
-      const route = btn.getAttribute('data-nav-route')
-      const nav = btn.closest('nav')
-      const useKeyboard = event.detail === 0
+    btn.addEventListener('click', () => {
       setState({ mobileTicketOpen: false, mobileMenuOpen: false }, false)
-      navigateTo(route)
-      if (useKeyboard) {
-        const replacement = [...root.querySelectorAll('nav')].find(
-          (item) => item.getAttribute('aria-label') === nav?.getAttribute('aria-label')
-        )
-        const next = [...(replacement?.querySelectorAll('[data-nav-route]') || [])]
-          .find((item) => item.dataset.navRoute === route)
-        ;(next || root.querySelector('#main-content'))?.focus({ preventScroll: true })
-      }
+      navigateTo(btn.dataset.navRoute)
     })
   })
 
@@ -674,6 +666,14 @@ export function renderAppShell(root, { onAuthenticated, onLogout, refreshAll }) 
         first?.focus()
       }
     })
+  } else if (focusedRoute) {
+    const matchingNav = [...root.querySelectorAll('nav')].find(
+      (nav) => nav.getAttribute('aria-label') === focusedNavLabel
+    )
+    const replacement = [...(matchingNav?.querySelectorAll('[data-nav-route]') || [])]
+      .find((button) => button.dataset.navRoute === focusedRoute)
+    const target = replacement || root.querySelector('#main-content')
+    target?.focus({ preventScroll: true })
   } else if (wasMenuOpen || wasNotificationsOpen) {
     const trigger = wasNotificationsOpen ? '#btn-header-notifications' : '#btn-bottom-more-menu'
     root.querySelector(trigger)?.focus({ preventScroll: true })

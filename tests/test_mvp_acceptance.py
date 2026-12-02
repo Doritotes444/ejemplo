@@ -768,9 +768,8 @@ def run_suite():
             page.evaluate("() => { window.location.hash = '#/users' }")
             page.wait_for_timeout(350)
             current_hash = page.evaluate("() => window.location.hash")
-            api_users_403 = page.evaluate(
-                "async () => (await fetch('/api/users', { credentials: 'same-origin' })).status"
-            )
+            # Comparte las cookies de la página y mantiene el 403 deliberado fuera de su consola.
+            api_users_403 = page.request.get(f"{base_url}/api/users").status
             record(
                 "MVP-17",
                 current_hash == "#/pos" and api_users_403 == 403,
