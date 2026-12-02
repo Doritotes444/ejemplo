@@ -2784,7 +2784,7 @@ select[aria-invalid="true"] {
     border-radius: var(--radius-sm);
     border: none;
     background: transparent;
-    color: var(--text-secondary);
+    color: var(--text-primary);
     display: flex;
     flex-direction: column;
     align-items: center;
@@ -2794,10 +2794,6 @@ select[aria-invalid="true"] {
     font-weight: 600;
     cursor: pointer;
     flex-shrink: 0;
-  }
-
-  .bottom-nav-btn {
-    color: var(--text-primary);
   }
 
   .bottom-nav-btn.active {
