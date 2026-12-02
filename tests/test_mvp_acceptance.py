@@ -16,7 +16,7 @@ import sys
 import tempfile
 import threading
 import time
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta
 from http.server import ThreadingHTTPServer
 from pathlib import Path
 
@@ -27,7 +27,7 @@ ROOT_DIR = Path(__file__).resolve().parent.parent
 if str(ROOT_DIR) not in sys.path:
     sys.path.insert(0, str(ROOT_DIR))
 
-from backend.database import run_migrations
+from backend.database import COLOMBIA_TZ, run_migrations
 from backend.server import AUTH_RATE_LIMITER, KairoHTTPServer, KairoRequestHandler
 
 OUT_DIR = Path(
@@ -73,7 +73,7 @@ def run_suite():
             def attach_error_listeners(target_page):
                 target_page.on(
                     "console",
-                    lambda msg: console_errors.append(msg.text)
+                    lambda msg: console_errors.append(f"{msg.location.get('url', '')}: {msg.text}")
                     if msg.type == "error"
                     and "unpkg.com" not in msg.text
                     and "fonts.googleapis" not in msg.text
@@ -269,7 +269,12 @@ def run_suite():
             # ----------------------------------------------------------------
             # FASE 2 — Firefox (Gecko): Flujo Comercial Completo E2E MVP-02..MVP-21, MVP-24, MVP-25
             # ----------------------------------------------------------------
-            ff_browser = p.firefox.launch(headless=True)
+            commercial_engine = os.environ.get("KAIRO_E2E_COMMERCIAL_BROWSER", "firefox")
+            if commercial_engine == "chromium":
+                ff_browser = p.chromium.launch(**chrome_kwargs)
+            else:
+                ff_browser = p.firefox.launch(headless=True)
+            metrics["commercial_engine"] = commercial_engine
             context = ff_browser.new_context(viewport={"width": 1366, "height": 768})
             page = context.new_page()
             attach_error_listeners(page)
@@ -376,7 +381,7 @@ def run_suite():
             page.wait_for_timeout(350)
 
             # Crear Producto 1: Leche Alquería 1L (discreto und, EAN-13, lote inicial 5 und vence en 4 días)
-            today_dt = datetime.now(timezone.utc)
+            today_dt = datetime.now(COLOMBIA_TZ)
             in_4_days = (today_dt + timedelta(days=4)).strftime("%Y-%m-%d")
             in_25_days = (today_dt + timedelta(days=25)).strftime("%Y-%m-%d")
             yesterday = (today_dt - timedelta(days=2)).strftime("%Y-%m-%d")
@@ -880,6 +885,7 @@ def run_suite():
             metrics["page_errors"] = len(page_errors)
             if console_errors:
                 metrics["console_error_samples"] = console_errors[:10]
+                print(json.dumps(metrics["console_error_samples"], ensure_ascii=False))
             if page_errors:
                 metrics["page_error_samples"] = page_errors[:10]
 

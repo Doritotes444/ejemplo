@@ -12,14 +12,14 @@ import os
 import sys
 import tempfile
 import unittest
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta
 from pathlib import Path
 
 ROOT_DIR = Path(__file__).resolve().parent.parent
 if str(ROOT_DIR) not in sys.path:
     sys.path.insert(0, str(ROOT_DIR))
 
-from backend.database import readonly_connection, run_migrations, transaction
+from backend.database import COLOMBIA_TZ, readonly_connection, run_migrations, transaction
 from backend.security import AuthError, get_authenticated_user, revoke_session
 from backend.services import (
     DomainError,
@@ -169,10 +169,10 @@ class KairoSystemTestSuite(unittest.TestCase):
                 get_authenticated_user(conn, login_tendero["token"])
 
     def test_03_fefo_fifo_lot_allocation_and_expired_lot_blocking(self):
-        today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
-        yesterday = (datetime.now(timezone.utc) - timedelta(days=1)).strftime("%Y-%m-%d")
-        in_5_days = (datetime.now(timezone.utc) + timedelta(days=5)).strftime("%Y-%m-%d")
-        in_20_days = (datetime.now(timezone.utc) + timedelta(days=20)).strftime("%Y-%m-%d")
+        today = datetime.now(COLOMBIA_TZ).strftime("%Y-%m-%d")
+        yesterday = (datetime.now(COLOMBIA_TZ) - timedelta(days=1)).strftime("%Y-%m-%d")
+        in_5_days = (datetime.now(COLOMBIA_TZ) + timedelta(days=5)).strftime("%Y-%m-%d")
+        in_20_days = (datetime.now(COLOMBIA_TZ) + timedelta(days=20)).strftime("%Y-%m-%d")
 
         with transaction() as conn:
             owner = setup_initial_owner(
@@ -819,7 +819,7 @@ class KairoSystemTestSuite(unittest.TestCase):
                 },
             )
 
-            tomorrow = (datetime.now(timezone.utc) + timedelta(days=2)).strftime("%Y-%m-%d")
+            tomorrow = (datetime.now(COLOMBIA_TZ) + timedelta(days=2)).strftime("%Y-%m-%d")
             prod = create_product(
                 conn,
                 owner,
@@ -860,7 +860,7 @@ class KairoSystemTestSuite(unittest.TestCase):
         self.assertEqual(ctx.exception.status_code, 403)
 
         # 2. Simular que el lote venció (actualizando su expiration_date a ayer) antes de la anulación
-        yesterday = (datetime.now(timezone.utc) - timedelta(days=2)).strftime("%Y-%m-%d")
+        yesterday = (datetime.now(COLOMBIA_TZ) - timedelta(days=2)).strftime("%Y-%m-%d")
         with transaction() as conn:
             conn.execute("UPDATE lots SET expiration_date = ? WHERE product_id = ?", (yesterday, prod["id"]))
 
