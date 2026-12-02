@@ -4575,3 +4575,19 @@ select[aria-invalid="true"] {
     min-width: min(150px, 100%);
   }
 }
+
+@media (min-width: 901px) {
+  [data-view="sales"] .actions-cell {
+    min-width: 156px;
+    white-space: normal;
+  }
+
+  [data-view="sales"] .actions-cell .btn {
+    margin-block: 2px;
+    white-space: nowrap;
+  }
+
+  [data-view="sales"] .data-table td:nth-child(4) {
+    white-space: normal;
+  }
+}
