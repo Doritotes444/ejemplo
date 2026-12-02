@@ -2796,8 +2796,12 @@ select[aria-invalid="true"] {
     flex-shrink: 0;
   }
 
+  .bottom-nav-btn {
+    color: var(--text-primary);
+  }
+
   .bottom-nav-btn.active {
-    color: var(--accent-text);
+    color: var(--lg-active);
   }
 
   .bottom-nav-thumb-pay {

@@ -2,6 +2,7 @@
 :root {
   --lg-tint: rgb(250 248 254 / 72%);
   --lg-lens-tint: rgb(250 248 254 / 30%);
+  --lg-active: #45285f;
   --lg-rim: rgb(44 32 64 / 23%);
   --lg-lit: rgb(255 255 255 / 42%);
   --lg-depth: rgb(56 40 76 / 14%);
@@ -11,6 +12,7 @@
 html[data-theme="dark"] {
   --lg-tint: rgb(30 26 39 / 76%);
   --lg-lens-tint: rgb(30 26 39 / 42%);
+  --lg-active: #ebdcfb;
   --lg-rim: rgb(225 213 249 / 22%);
   --lg-lit: rgb(226 211 253 / 19%);
   --lg-depth: rgb(0 0 0 / 38%);
