@@ -16,7 +16,6 @@ let svgFiltersReady = false
 let pointerBound = false
 let rafScheduled = false
 let latestPointerX = 0.5
-let latestPointerY = 0.15
 let isPageHidden = false
 let dockObserver
 let lensObserver
@@ -125,10 +124,7 @@ function ensureOpticalSVGDefs() {
 
   const filters = [
     ['ultra', 24],
-    ['high', 19],
-    ['balanced', 14],
     ['pill', 22],
-    ['lens', 24],
   ]
   svg.innerHTML = `<defs>${filters.map(([name, scale]) => `
     <filter id="kairo-lg-refract-${name}" x="0%" y="0%" width="100%" height="100%" color-interpolation-filters="sRGB">
@@ -171,7 +167,7 @@ function observeOpticalSurfaces() {
   if (lens !== observedLens) {
     lensObserver?.disconnect()
     observedLens = lens
-    lensObserver = new ResizeObserver(() => updateBezel(observedLens, 'lens'))
+    lensObserver = new ResizeObserver(() => updateBezel(observedLens, 'ultra'))
     if (lens) lensObserver.observe(lens)
   }
 }
@@ -231,10 +227,18 @@ export function applyGlassTier(forcedTier = null) {
     ensureOpticalSVGDefs()
   }
 
+  const canRefract = svgFiltersReady && typeof CSS !== 'undefined' &&
+    CSS.supports('backdrop-filter', 'url("#kairo-lg-refract-pill")')
+  const refractionScale = { ultra: 24, high: 20, balanced: 16 }[tier]
+  if (canRefract && refractionScale) {
+    document.querySelector('#kairo-lg-refract-pill feDisplacementMap')
+      ?.setAttribute('scale', refractionScale)
+  }
+
   document.documentElement.setAttribute('data-glass-tier', tier)
   document.documentElement.setAttribute(
     'data-glass-refraction',
-    svgFiltersReady && (tier === 'ultra' || tier === 'high' || tier === 'balanced') ? 'svg-sdf' : 'off'
+    canRefract && refractionScale ? 'svg-sdf' : 'off'
   )
 
   updateInspectionHandle()
@@ -250,7 +254,6 @@ function scheduleSpecularUpdate() {
     if (isPageHidden) return
     const root = document.documentElement
     root.style.setProperty('--lg-light-x', `${(latestPointerX * 100).toFixed(1)}%`)
-    root.style.setProperty('--lg-light-y', `${(latestPointerY * 100).toFixed(1)}%`)
   })
 }
 
@@ -264,7 +267,6 @@ function bindEnvironmentalListeners() {
       if (isPageHidden || (activeTier !== 'ultra' && activeTier !== 'high')) return
       if (e.pointerType === 'touch') return
       latestPointerX = Math.max(0, Math.min(1, e.clientX / (window.innerWidth || 1)))
-      latestPointerY = Math.max(0, Math.min(1, e.clientY / (window.innerHeight || 1)))
       scheduleSpecularUpdate()
     },
     { passive: true }
@@ -293,9 +295,7 @@ function updateInspectionHandle() {
   window.__KAIRO_LIQUID_GLASS__ = {
     activeTier,
     svgFiltersReady,
-    refractionEnabled:
-      svgFiltersReady &&
-      (activeTier === 'ultra' || activeTier === 'high' || activeTier === 'balanced'),
+    refractionEnabled: document.documentElement.dataset.glassRefraction === 'svg-sdf',
     reducedMotion:
       window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches ||
       activeTier === 'reduced-motion',

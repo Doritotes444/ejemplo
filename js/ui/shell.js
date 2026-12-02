@@ -182,6 +182,9 @@ export function renderAppShell(root, { onAuthenticated, onLogout, refreshAll }) 
   const navItems = owner ? OWNER_NAV_ITEMS : TENDERO_NAV_ITEMS
   const activeNavMeta = navItems.find((item) => item.id === activeRoute) || navItems[0]
 
+  const wasMenuOpen = Boolean(root.querySelector('#mobile-owner-drawer'))
+  const wasNotificationsOpen = Boolean(root.querySelector('#notification-drawer'))
+  const previousFocus = root.contains(document.activeElement) ? document.activeElement : null
   const previousIndicator = root.querySelector('.dock-selection:not([hidden])')?.getBoundingClientRect()
 
   root.innerHTML = `
@@ -632,11 +635,49 @@ export function renderAppShell(root, { onAuthenticated, onLogout, refreshAll }) 
   }
 
   root.querySelectorAll('[data-nav-route]').forEach((btn) => {
-    btn.addEventListener('click', () => {
+    btn.addEventListener('click', (event) => {
+      const route = btn.getAttribute('data-nav-route')
+      const nav = btn.closest('nav')
+      const useKeyboard = event.detail === 0
       setState({ mobileTicketOpen: false, mobileMenuOpen: false }, false)
-      navigateTo(btn.getAttribute('data-nav-route'))
+      navigateTo(route)
+      if (useKeyboard) {
+        const replacement = [...root.querySelectorAll('nav')].find(
+          (item) => item.getAttribute('aria-label') === nav?.getAttribute('aria-label')
+        )
+        const next = [...(replacement?.querySelectorAll('[data-nav-route]') || [])]
+          .find((item) => item.dataset.navRoute === route)
+        ;(next || root.querySelector('#main-content'))?.focus({ preventScroll: true })
+      }
     })
   })
+
+  const overlay = root.querySelector('#notification-drawer, #mobile-owner-drawer')
+  if (overlay) {
+    const focusable = () => [...overlay.querySelectorAll('button:not(:disabled), a[href]')]
+    if (overlay.id === 'notification-drawer' ? !wasNotificationsOpen : !wasMenuOpen) {
+      overlay.querySelector('button[aria-label^="Cerrar"]')?.focus()
+    } else if (previousFocus?.id) {
+      const replacement = document.getElementById(previousFocus.id)
+      if (overlay.contains(replacement)) replacement.focus({ preventScroll: true })
+    }
+    overlay.addEventListener('keydown', (event) => {
+      if (event.key !== 'Tab') return
+      const buttons = focusable()
+      const first = buttons.at(0)
+      const last = buttons.at(-1)
+      if (event.shiftKey && document.activeElement === first) {
+        event.preventDefault()
+        last?.focus()
+      } else if (!event.shiftKey && document.activeElement === last) {
+        event.preventDefault()
+        first?.focus()
+      }
+    })
+  } else if (wasMenuOpen || wasNotificationsOpen) {
+    const trigger = wasNotificationsOpen ? '#btn-header-notifications' : '#btn-bottom-more-menu'
+    root.querySelector(trigger)?.focus({ preventScroll: true })
+  }
 
   const toggleMobileDrawer = () => {
     setState({ mobileMenuOpen: !getState().mobileMenuOpen, mobileTicketOpen: false })

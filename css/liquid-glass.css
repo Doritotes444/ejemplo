@@ -46,7 +46,7 @@ html[data-theme="dark"] {
 
   html[data-glass-refraction="svg-sdf"]:not([data-reduced-transparency="true"]) .liquid-glass-showcase:not(.mode-solid, .mode-plain-blur) {
     background: var(--lg-lens-tint);
-    backdrop-filter: url("#kairo-lg-refract-lens");
+    backdrop-filter: url("#kairo-lg-refract-ultra");
   }
 
   html[data-glass-refraction="svg-sdf"]:not([data-reduced-transparency="true"]) .liquid-glass-dock::before,
