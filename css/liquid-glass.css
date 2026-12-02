@@ -1,22 +1,22 @@
 /* El filtro desplaza el fondo en el bisel. El contenido conserva su propia capa. */
 :root {
-  --lg-tint: rgb(250 248 254 / 72%);
+  --lg-tint: rgb(249 247 251 / 76%);
   --lg-lens-tint: rgb(250 248 254 / 30%);
   --lg-active: #45285f;
   --lg-rim: rgb(44 32 64 / 23%);
-  --lg-lit: rgb(255 255 255 / 42%);
+  --lg-lit: rgb(255 255 255 / 25%);
   --lg-depth: rgb(56 40 76 / 14%);
-  --lg-shadow: 0 5px 18px rgb(41 29 63 / 13%);
+  --lg-shadow: 0 3px 12px rgb(41 29 63 / 12%);
 }
 
 html[data-theme="dark"] {
-  --lg-tint: rgb(30 26 39 / 76%);
+  --lg-tint: rgb(29 26 35 / 79%);
   --lg-lens-tint: rgb(30 26 39 / 42%);
   --lg-active: #ebdcfb;
   --lg-rim: rgb(225 213 249 / 22%);
-  --lg-lit: rgb(226 211 253 / 19%);
+  --lg-lit: rgb(238 228 249 / 13%);
   --lg-depth: rgb(0 0 0 / 38%);
-  --lg-shadow: 0 5px 18px rgb(0 0 0 / 30%);
+  --lg-shadow: 0 3px 12px rgb(0 0 0 / 26%);
 }
 
 .liquid-glass-bar {
@@ -37,7 +37,7 @@ html[data-theme="dark"] {
 .liquid-glass-showcase {
   background: var(--bg-surface);
   border: 1px solid var(--lg-rim);
-  box-shadow: inset 0 1px 1px var(--lg-lit), inset 0 -2px 3px var(--lg-depth), var(--lg-shadow);
+  box-shadow: inset 0 1px 1px var(--lg-lit), inset 0 -1px 2px var(--lg-depth), var(--lg-shadow);
 }
 
 @supports (backdrop-filter: url("#kairo-lg-refract-pill")) {
@@ -58,7 +58,7 @@ html[data-theme="dark"] {
     inset: 1px;
     border-radius: inherit;
     pointer-events: none;
-    padding: 2px;
+    padding: 1px;
     background: radial-gradient(65% 100% at var(--lg-light-x, 35%) 0%, var(--lg-lit), transparent 76%);
     mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
   }

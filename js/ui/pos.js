@@ -297,7 +297,7 @@ export function renderPOSViewHTML(st) {
       ? `
         <div class="cart-empty-state">
           <p>Sin artículos en el ticket actual</p>
-          <small>Toca cualquier producto para agregarlo al instante, presiona / para buscar o escanea un código.</small>
+          <small>Agrega un producto del catálogo o escanea su código.</small>
         </div>
       `
       : st.cart

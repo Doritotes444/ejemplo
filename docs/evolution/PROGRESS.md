@@ -57,3 +57,9 @@
 | Motores y equipos | La suite comercial mantiene Firefox por defecto. En este entorno la descarga de Firefox recibió HTTP 403. Se usó `KAIRO_E2E_COMMERCIAL_BROWSER=chromium`. Firefox, Safari, cámara y dispositivos físicos quedan pendientes de verificación |
 
 Las capturas y el informe de pruebas de esta sesión están en `/workspace/scratch/kairo-visual-final` y `/workspace/scratch/kairo-e2e-chromium`. Los cambios se conservan en commits locales.
+
+### Revisión final desde `030e4c3`
+
+Se reemplazó DynaPuff por un logotipo vectorial dibujado para Kairo. DM Sans permanece como tipografía operativa. La revisión redujo la intensidad del reflejo y estrechó el bisel del dock. También ajustó la alineación de bienvenida, la portada y el aviso de inventario de la caja móvil.
+
+La prueba comercial aislada creó un producto con dos lotes, lo encontró mediante búsqueda sin tildes y cobró tres unidades por $54.000. El recibo mostró $6.000 de cambio. El stock pasó de 10 a 7 unidades y el historial y recibo persistieron tras recargar. Se volvieron a revisar los ocho módulos en Chromium en claro y oscuro.

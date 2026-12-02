@@ -79,7 +79,7 @@ export function buildSDFRefractionMapDataURL({
         const ux = gx / len
         const uy = gy / len
 
-        // Curvatura convexa tipo lente de vidrio líquido (pendiente creciente hacia el borde)
+        // Perfil suave con caída hacia ambos límites del bisel
         const refractionCurve = Math.sin(t * Math.PI) * (0.35 + 0.65 * t) * edgeStrength
         nx = ux * refractionCurve
         ny = uy * refractionCurve
@@ -146,7 +146,7 @@ function updateBezel(element, filterName) {
   if (!image || !width || !height) return
 
   const radius = parseFloat(getComputedStyle(element).borderTopLeftRadius)
-  const bezel = Math.min(12, height * 0.22)
+  const bezel = Math.min(10, height * 0.18)
   const geometry = `${width}:${height}:${radius}`
   if (image.dataset.geometry === geometry) return
 

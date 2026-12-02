@@ -104,7 +104,7 @@ export function findContextualReminder(st) {
     if (info.status === 'VENCIDO') {
       return {
         type: 'warning',
-        title: 'Kairo te recuerda: Lote vencido',
+        title: 'Lote vencido',
         message: `El lote ${lot.lot_number || ''} de "${prodName}" (${qty} ${lot.product_unit || prod?.unit || 'und'}) venció el ${lot.expiration_date}. Retíralo del inventario.`,
         route: owner ? 'lots' : null,
         label: owner ? 'Ver lotes' : null,
@@ -115,7 +115,7 @@ export function findContextualReminder(st) {
       const daysLabel = info.days_to_expire === 0 ? 'hoy' : `en ${info.days_to_expire} día(s)`
       return {
         type: 'warning',
-        title: 'Kairo te recuerda: Vencimiento próximo',
+        title: 'Vencimiento próximo',
         message: `El lote ${lot.lot_number || ''} de "${prodName}" vence ${daysLabel}. Prioriza su salida (FEFO).`,
         route: owner ? 'lots' : null,
         label: owner ? 'Ver lotes' : null,
@@ -134,7 +134,7 @@ export function findContextualReminder(st) {
     if (stock <= 0) {
       return {
         type: 'warning',
-        title: 'Kairo te recuerda: Stock agotado',
+        title: 'Sin existencias',
         message: `El producto "${p.name}" no tiene existencias disponibles en caja.`,
         route: owner ? 'lots' : null,
         label: owner ? 'Registrar lote' : null,
@@ -144,7 +144,7 @@ export function findContextualReminder(st) {
     if (minStock > 0 && stock <= minStock) {
       return {
         type: 'info',
-        title: 'Kairo te recuerda: Existencia baja',
+        title: 'Existencias bajas',
         message: `Quedan ${stock} ${p.unit || 'und'} de "${p.name}" (mínimo: ${minStock}).`,
         route: owner ? 'inventory' : null,
         label: owner ? 'Ver Kardex' : null,
@@ -168,7 +168,7 @@ export function renderKairoContextualReminderHTML(st) {
       aria-label="Aviso contextual de Kairo"
     >
       <div class="kairo-reminder-lead">
-        ${getKairoMascotSVG(reminder.type === 'warning' ? 'alert' : 'default', 32)}
+        ${icon(reminder.type === 'warning' ? 'alert' : 'inventory', 16)}
         <div class="kairo-reminder-content">
           <strong class="kairo-reminder-title">${escapeHTML(reminder.title)}</strong>
           <span class="kairo-reminder-text">${escapeHTML(reminder.message)}</span>
