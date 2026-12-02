@@ -203,8 +203,7 @@ export function resolveOptimalGlassTier() {
 
   const supportsBackdrop =
     typeof CSS !== 'undefined' &&
-    (CSS.supports('backdrop-filter', 'blur(2px)') ||
-      CSS.supports('-webkit-backdrop-filter', 'blur(2px)'))
+    CSS.supports('backdrop-filter', 'url("#kairo-lg-refract-pill")')
 
   if (!supportsBackdrop) return 'low'
 

@@ -4057,10 +4057,14 @@ select[aria-invalid="true"] {
     z-index: 62;
   }
 
-  /* Grilla 2 columnas en móvil para ver 4-6 productos sin scroll infinito */
+  /* Dos columnas en teléfono y tres en tablet. */
   .pos-catalog-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
     gap: 8px !important;
+
+    @media (min-width: 640px) {
+      grid-template-columns: repeat(3, minmax(0, 1fr)) !important;
+    }
   }
 
   .pos-product-tile {

@@ -140,14 +140,14 @@ export function renderSettingsViewHTML(st) {
             <div class="settings-toggle-row">
               <div class="settings-toggle-copy">
                 <strong class="settings-row-title">Calidad Óptica Liquid Glass</strong>
-                <p class="settings-row-desc">Controla el nivel del motor de refracción SVG SDF en barra superior, dock móvil y modales (sin afectar legibilidad de tablas ni POS).</p>
+                <p class="settings-row-desc">Ajusta la intensidad del desplazamiento en el borde del dock móvil.</p>
               </div>
               <select id="select-glass-quality" aria-label="Nivel de calidad óptica Liquid Glass" style="width:auto; min-width:140px;">
                 <option value="auto" ${glassQuality === 'auto' ? 'selected' : ''}>Automático</option>
-                <option value="ultra" ${glassQuality === 'ultra' ? 'selected' : ''}>Ultra (Refracción + Rim)</option>
-                <option value="high" ${glassQuality === 'high' ? 'selected' : ''}>Alto (Refracción SDF)</option>
+                <option value="ultra" ${glassQuality === 'ultra' ? 'selected' : ''}>Ultra</option>
+                <option value="high" ${glassQuality === 'high' ? 'selected' : ''}>Alto</option>
                 <option value="balanced" ${glassQuality === 'balanced' ? 'selected' : ''}>Balanceado</option>
-                <option value="low" ${glassQuality === 'low' ? 'selected' : ''}>Bajo (Estático limpio)</option>
+                <option value="low" ${glassQuality === 'low' ? 'selected' : ''}>Bajo (sólido)</option>
               </select>
             </div>
             ${renderToggleRow({

@@ -438,7 +438,7 @@ export function renderPOSViewHTML(st) {
               title="Abrir escáner de código de barras"
             >
               ${icon('barcode', 15)}
-              <span>Escanear</span>
+              <span>Escáner</span>
             </button>
             <button
               type="button"

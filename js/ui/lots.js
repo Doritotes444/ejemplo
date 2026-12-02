@@ -260,7 +260,7 @@ export function renderProductsViewHTML(st) {
             id="prod-search-input"
             type="search"
             value="${escapeHTML(st.productSearch)}"
-            placeholder="Filtrar por nombre, SKU o código de barras..."
+            placeholder="Producto, SKU o código"
             autocomplete="off"
             aria-label="Buscar producto"
           />
