@@ -619,7 +619,8 @@ export function renderAppShell(root, { onAuthenticated, onLogout, refreshAll }) 
   const selectedButton = dock.querySelector('.bottom-nav-btn.active')
   if (selectedButton) {
     selection.hidden = false
-    selection.style.setProperty('grid-column', [...dock.querySelectorAll('button')].indexOf(selectedButton) + 1)
+    const column = [...dock.querySelectorAll('button')].indexOf(selectedButton) + 1
+    selection.style.gridColumn = `${column} / span 1`
     const target = selection.getBoundingClientRect()
     if (previousIndicator?.width && target.width && previousIndicator.x !== target.x &&
         !matchMedia('(prefers-reduced-motion: reduce)').matches) {

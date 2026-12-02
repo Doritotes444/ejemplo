@@ -406,7 +406,7 @@ export function renderPOSViewHTML(st) {
               id="pos-search-input"
               type="search"
               value="${escapeHTML(st.posSearch)}"
-              placeholder="Buscar producto, SKU o código de barras..."
+              placeholder="Producto, SKU o código"
               autocomplete="off"
               aria-label="Buscar producto en catálogo"
             />
@@ -449,7 +449,7 @@ export function renderPOSViewHTML(st) {
               ${icon('pos', 15)}
               <span>${st.activeShift ? `Caja ${formatCOP(st.activeShift.expected_cash)}` : 'Abrir Caja'}</span>
             </button>
-            <button type="button" class="btn btn-outline btn-sm" id="btn-pos-my-sales">
+            <button type="button" class="btn btn-outline btn-sm" id="btn-pos-my-sales" aria-label="Mis ventas">
               ${icon('sales', 15)}
               <span class="hide-on-xs">Mis ventas</span>
             </button>

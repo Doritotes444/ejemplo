@@ -238,8 +238,8 @@ export function renderProductsViewHTML(st) {
     <section class="admin-section">
       <header class="section-header-bar">
         <div>
-          <h1 class="page-title">Catálogo de Productos</h1>
-          <p class="page-subtitle">Crea productos rápido con nombre y precio; controla SKU, costos, unidades fraccionables y lotes FEFO.</p>
+          <h1 class="page-title">Productos</h1>
+          <p class="page-subtitle">Catálogo, precios y disponibilidad.</p>
         </div>
         <div class="header-actions-group">
           <button type="button" class="btn btn-outline" id="btn-new-category">
@@ -1327,8 +1327,8 @@ export function renderLotsViewHTML(st) {
     <section class="admin-section">
       <header class="section-header-bar">
         <div>
-          <h1 class="page-title">Gestión de Lotes y Vencimientos (FEFO / FIFO)</h1>
-          <p class="page-subtitle">Las ventas descuentan automáticamente del lote que vence primero (FEFO) o del más antiguo (FIFO). Los lotes vencidos quedan bloqueados.</p>
+          <h1 class="page-title">Lotes y vencimientos</h1>
+          <p class="page-subtitle">Las ventas priorizan el próximo vencimiento y bloquean los lotes vencidos.</p>
         </div>
         <div class="header-actions-group">
           <button type="button" class="btn btn-primary" id="btn-create-lot-global">
@@ -1700,8 +1700,8 @@ export function renderInventoryViewHTML(st) {
     <section class="admin-section">
       <header class="section-header-bar">
         <div>
-          <h1 class="page-title">Inventario y Kardex de Movimientos</h1>
-          <p class="page-subtitle">Monitoreo de productos agotados, existencias bajas y trazabilidad completa de entradas y salidas.</p>
+          <h1 class="page-title">Inventario</h1>
+          <p class="page-subtitle">Existencias y movimientos del negocio.</p>
         </div>
         <div class="header-actions-group">
           <button type="button" class="btn btn-primary" id="btn-inv-new-lot">
@@ -1978,8 +1978,8 @@ export function renderSalesViewHTML(st) {
     <section class="admin-section">
       <header class="section-header-bar">
         <div>
-          <h1 class="page-title">Registro, Devoluciones y Arqueo de Ventas</h1>
-          <p class="page-subtitle">Auditoría de transacciones, control de turnos de caja, devoluciones parciales, anulación con reversión FEFO y desglose por medio de pago.</p>
+          <h1 class="page-title">Ventas</h1>
+          <p class="page-subtitle">Historial, devoluciones y conciliación por medio de pago.</p>
         </div>
         <div class="header-actions-group" style="flex-wrap:wrap; gap:8px;">
           <button type="button" class="btn btn-outline btn-sm" id="btn-export-sales-excel">
@@ -2488,8 +2488,8 @@ export function renderUsersViewHTML(st) {
     <section class="admin-section">
       <header class="section-header-bar">
         <div>
-          <h1 class="page-title">Usuarios y Control de Acceso</h1>
-          <p class="page-subtitle">Administra las cuentas operativas de Tenderos y Dueños. Las cuentas inactivas tienen el inicio de sesión revocado inmediatamente.</p>
+          <h1 class="page-title">Usuarios y acceso</h1>
+          <p class="page-subtitle">Gestiona las cuentas que pueden operar en tu negocio.</p>
         </div>
         <div class="header-actions-group">
           <button type="button" class="btn btn-primary" id="btn-new-user">

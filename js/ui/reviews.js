@@ -71,13 +71,13 @@ export function renderReviewsViewHTML(st) {
         <div>
 
           <h1 class="page-title">Reseñas del equipo</h1>
-          <p class="page-subtitle">Espacio interno del equipo para evaluar velocidad en caja, escáner e inventario.${st.backendConnected ? ' Guardado en la base de datos del negocio.' : ''}</p>
+          <p class="page-subtitle">Evalúa el trabajo en caja, el escáner y el inventario.</p>
         </div>
         <div class="reviews-score-pill">
           <div class="score-big">${avg}</div>
           <div>
             <div class="review-stars-row">${renderStarsHTML(hasReviews ? Math.round(Number(avg)) : 0)}</div>
-            <small>${hasReviews ? `${reviews.length} registro(s) reales` : 'Sin reseñas aún'}</small>
+            <small>${hasReviews ? `${reviews.length} ${reviews.length === 1 ? 'reseña' : 'reseñas'}` : 'Sin reseñas'}</small>
           </div>
         </div>
       </header>

@@ -51,7 +51,7 @@ export function renderSettingsViewHTML(st) {
         <div>
 
           <h1 class="page-title">Ajustes</h1>
-          <p class="page-subtitle">Personaliza los datos de tus comprobantes, cuentas de cobro colombianas, calidad óptica Liquid Glass y hardware POS.</p>
+          <p class="page-subtitle">Perfil del negocio, pagos, apariencia y equipo de caja.</p>
         </div>
       </header>
 

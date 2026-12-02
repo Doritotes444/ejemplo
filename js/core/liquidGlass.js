@@ -132,7 +132,7 @@ function ensureOpticalSVGDefs() {
   ]
   svg.innerHTML = `<defs>${filters.map(([name, scale]) => `
     <filter id="kairo-lg-refract-${name}" x="0%" y="0%" width="100%" height="100%" color-interpolation-filters="sRGB">
-      <feImage href="${map}" x="0" y="0" width="100%" height="100%" preserveAspectRatio="none" result="bezel" />
+      <feImage href="${map}" preserveAspectRatio="none" result="bezel" />
       <feDisplacementMap in="SourceGraphic" in2="bezel" scale="${scale}" xChannelSelector="R" yChannelSelector="G" />
     </filter>
   `).join('')}</defs>`

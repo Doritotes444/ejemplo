@@ -30,7 +30,7 @@ export function renderInteractiveTourHTML(st) {
       num: 1,
       badge: 'Paso 1 de 3',
       title: 'Crea tu primer producto con existencias',
-      summary: 'Tu tienda inicia limpia con datos reales, sin catálogo ficticio impuesto.',
+      summary: 'Empieza con un artículo disponible para vender.',
       explanation:
         'Registra tu primer artículo con precio de venta y cantidad inicial en lote para habilitarlo inmediatamente en el Punto de Venta.',
       actionText: 'Crear primer producto',
@@ -94,7 +94,6 @@ export function renderInteractiveTourHTML(st) {
               ${getKairoMascotSVG('welcome', 52)}
             </div>
             <div class="tour-mascot-intro">
-              <span class="tour-mascot-label">Kairo · Guía de Operación</span>
               <h2 class="tour-dialog-title" id="tour-dialog-title">${escapeHTML(currentMeta.title)}</h2>
             </div>
           </div>

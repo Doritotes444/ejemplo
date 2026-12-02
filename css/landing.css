@@ -153,16 +153,11 @@
   inset: 0;
   pointer-events: none;
   opacity: 0.48;
-  background-image:
-    repeating-linear-gradient(
-      -25deg,
-      transparent 0px,
-      transparent 16px,
-      rgba(37, 99, 235, 0.14) 16px,
-      rgba(37, 99, 235, 0.14) 19px
-    ),
-    radial-gradient(circle at 82% 88%, rgba(56, 189, 248, 0.24), transparent 52%),
-    radial-gradient(circle at 18% 82%, rgba(99, 102, 241, 0.2), transparent 48%);
+  background-image: repeating-linear-gradient(
+    -25deg,
+    transparent 0 16px,
+    var(--lg-rim) 16px 17px
+  );
 }
 
 .lp-mockup-header {
